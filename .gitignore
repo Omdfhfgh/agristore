@@ -1,0 +1,15 @@
+﻿build/
+dist/
+release/
+_internal/
+build_scripts/
+backups/
+scratch/
+reports/
+tools/
+work_x64_win7_final_validation_20261112/
+__pycache__/
+*.pyc
+venv/
+.venv/
+*.zip
