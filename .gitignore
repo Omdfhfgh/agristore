@@ -1,15 +1,53 @@
-﻿build/
+# Generated build and release files
+build/
 dist/
 release/
 _internal/
-build_scripts/
-backups/
-scratch/
 reports/
-tools/
+work_x64*/
 work_x64_win7_final_validation_20261112/
+*.exe
+*.zip
+
+# Build scripts: keep only reviewed source inputs; ignore all output here.
+/build_scripts/*
+!/build_scripts/build_executables.py
+!/build_scripts/installer_wizard.py
+!/build_scripts/AgriStore_Setup.iss
+
+# Live data, SQLite sidecars and project backups
+backups/
+agristore.db
+agristore.db.*
+agristore.db-*
+*.bak
+*.backup
+
+# Signing material and issued licenses
+keys/
+*.pem
+license.lic
+
+# Generated test invoices and scratch output, not assets/ or test source
+scratch/
+scratch_*
+/final_verified_invoice.pdf
+/final_verified_invoice.png
+/generated_verified_invoice.pdf
+/generated_verified_invoice.png
+/pos_dialog_test_export.pdf
+/pos_dialog_test_export.png
+/test_*.pdf
+/test_*.png
+
+# Unsafe legacy uninstaller; add back only after replacing it
+/Uninstall_AgriStore.bat
+
+# Local tools, Python bytecode and IDE settings
+tools/
 __pycache__/
 *.pyc
 venv/
 .venv/
-*.zip
+.idea/
+.vscode/
