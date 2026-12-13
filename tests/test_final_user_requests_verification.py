@@ -4,7 +4,7 @@ Comprehensive Verification for User Requests:
 2. Single colon in customer label ('اسم العميل:').
 3. Barcode field removed from Add/Edit product dialog with full DB backward compatibility.
 4. Reset All Data cleans operational data, preserves licenses/settings, and prevents re-seeding on restart.
-5. Application renaming to 'المخزن — لإدارة المبيعات والمخزون' / 'AlMakhzan'.
+5. Application renaming to 'المتجر — لإدارة المبيعات والمخزون' / 'AlMakhzan'.
 """
 import os
 import sys
@@ -233,7 +233,7 @@ def run_all_tests():
     # TEST 5: Application Renaming Verification
     # -------------------------------------------------------------------------
     print("\n--- TEST 5: Application Renaming Verification ---")
-    expected_ar_name = "المخزن — لإدارة المبيعات والمخزون"
+    expected_ar_name = "المتجر — لإدارة المبيعات والمخزون"
     expected_en_name = "AlMakhzan"
 
     # MainWindow base title

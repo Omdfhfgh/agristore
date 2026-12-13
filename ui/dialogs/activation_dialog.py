@@ -34,7 +34,7 @@ class ActivationDialog(QDialog):
             self.hwid = ""
             self.fingerprint_error = f"تعذر قراءة معرف الجهاز من نظام ويندوز: {str(e)}"
 
-        self.setWindowTitle("المخزن — تفعيل النسخة التجارية الدائمة")
+        self.setWindowTitle("المتجر — تفعيل النسخة التجارية الدائمة")
         self.setWindowIcon(get_app_icon(32))
         self.setLayoutDirection(Qt.RightToLeft)
         self.setMinimumWidth(620)
@@ -54,7 +54,7 @@ class ActivationDialog(QDialog):
 
         icon_lbl = QLabel()
         icon_lbl.setPixmap(get_pixmap("license_key", 28))
-        title_lbl = QLabel("المخزن — تفعيل النسخة التجارية الدائمة (نظام إدارة المبيعات والمخزون والمتاجر)")
+        title_lbl = QLabel("المتجر — تفعيل النسخة التجارية الدائمة (نظام إدارة المبيعات والمخزون والمتاجر)")
         title_lbl.setStyleSheet("color: #ffffff; font-size: 10.5pt; font-weight: bold;")
         h_lay.addWidget(icon_lbl)
         h_lay.addWidget(title_lbl, 1)
@@ -80,7 +80,7 @@ class ActivationDialog(QDialog):
             """)
         else:
             self.lbl_status = QLabel(
-                "⚠️ التفعيل مطلوب: يرجى إرسال معرف الجهاز إلى المطور عبر واتساب ثم استيراد ملف الترخيص (license.lic) لتشغيل برنامج المخزن."
+                "⚠️ التفعيل مطلوب: يرجى إرسال معرف الجهاز إلى المطور عبر واتساب ثم استيراد ملف الترخيص (license.lic) لتشغيل برنامج المتجر."
             )
             self.lbl_status.setStyleSheet("""
                 background-color: #fff3cd;
@@ -98,7 +98,7 @@ class ActivationDialog(QDialog):
         s1_lay = QVBoxLayout(grp_step1)
         s1_lay.setSpacing(8)
         lbl_inst = QLabel(
-            "انسخ معرف الجهاز التالي أو اضغط على زر واتساب للتواصل المباشر مع مطور برنامج المخزن (+201155284244) لإصدار ملف الترخيص الدائم المخصص لهذا الكمبيوتر:"
+            "انسخ معرف الجهاز التالي أو اضغط على زر واتساب للتواصل المباشر مع مطور برنامج المتجر (+201155284244) لإصدار ملف الترخيص الدائم المخصص لهذا الكمبيوتر:"
         )
         lbl_inst.setWordWrap(True)
         lbl_inst.setStyleSheet("color: #334155; font-size: 8.5pt;")
@@ -272,7 +272,7 @@ class ActivationDialog(QDialog):
         """Constructs the official WhatsApp click-to-chat URL with pre-populated message and Device ID."""
         device_id = (self.hwid or self.inp_hwid.text() or "").strip()
         msg_template = (
-            "السلام عليكم، أريد تفعيل برنامج المخزن.\n\n"
+            "السلام عليكم، أريد تفعيل برنامج المتجر.\n\n"
             f"معرّف الجهاز الخاص بي:\n{device_id}\n\n"
             "برجاء إرسال ملف الترخيص الخاص بالتفعيل. شكرًا لكم."
         )

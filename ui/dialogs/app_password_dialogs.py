@@ -86,7 +86,7 @@ class StartupLoginDialog(QDialog):
         self.auth_service = auth_service or AppAuthService()
         self.authenticated = False
 
-        self.setWindowTitle("كلمة سر البرنامج — المخزن")
+        self.setWindowTitle("كلمة سر البرنامج — المتجر")
         self.setWindowIcon(get_app_icon(32))
         self.setLayoutDirection(Qt.RightToLeft)
         _apply_responsive_dialog_size(self, 440)

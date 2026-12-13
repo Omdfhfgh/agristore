@@ -78,7 +78,7 @@ class CustomTitleBar(QFrame):
         layout.addWidget(lbl_icon, 0, Qt.AlignVCenter)
 
         # 3. Application Title Text
-        self.lbl_title = QLabel("المخزن — لإدارة المبيعات والمخزون", self)
+        self.lbl_title = QLabel("المتجر — لإدارة المبيعات والمخزون", self)
         layout.addWidget(self.lbl_title, 0, Qt.AlignVCenter)
 
         layout.addStretch(1)
@@ -166,7 +166,7 @@ class CustomTitleBar(QFrame):
 
 
 class MainWindow(QMainWindow):
-    BASE_TITLE_PREFIX = "المخزن — لإدارة المبيعات والمخزون"
+    BASE_TITLE_PREFIX = "المتجر — لإدارة المبيعات والمخزون"
     DEFAULT_SHOP_SUBTITLE = "إدارة المخازن والمبيعات"
 
     def __init__(self, license_info: dict = None):

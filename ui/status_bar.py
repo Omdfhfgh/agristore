@@ -45,7 +45,7 @@ class AppStatusBar(QFrame):
         lbl_app_icon.setPixmap(get_pixmap("app_cube", 16))
         tb_layout.addWidget(lbl_app_icon)
 
-        self.lbl_app_title = QLabel("المخزن — لإدارة المبيعات والمخزون", title_box)
+        self.lbl_app_title = QLabel("المتجر — لإدارة المبيعات والمخزون", title_box)
         self.lbl_app_title.setStyleSheet("color: #1685E5; font-weight: bold; font-size: 8.5pt;")
         tb_layout.addWidget(self.lbl_app_title)
 

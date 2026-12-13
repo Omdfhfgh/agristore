@@ -73,7 +73,7 @@ def main():
 
     app = QApplication.instance() or QApplication(sys.argv)
     app.setApplicationName("AlMakhzan")
-    app.setApplicationDisplayName("المخزن — لإدارة المبيعات والمخزون")
+    app.setApplicationDisplayName("المتجر — لإدارة المبيعات والمخزون")
     app.setWindowIcon(get_app_icon())
 
     try:
@@ -107,7 +107,7 @@ def main():
         QMessageBox.critical(
             None,
             "خطأ في بدء تشغيل البرنامج",
-            f"حدث خطأ غير متوقع أثناء بدء تشغيل برنامج المخزن:\n{str(e)}"
+            f"حدث خطأ غير متوقع أثناء بدء تشغيل برنامج المتجر:\n{str(e)}"
         )
         sys.exit(1)
 

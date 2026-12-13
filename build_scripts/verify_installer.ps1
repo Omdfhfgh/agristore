@@ -47,10 +47,10 @@ if (Test-Path $installedExe) {
 Write-Host "=== Desktop and Start-menu shortcuts"
 $desktop = [Environment]::GetFolderPath("Desktop")
 $deskLink = Get-ChildItem -Path $desktop -Filter *.lnk -ErrorAction SilentlyContinue |
-    Where-Object { $_.Name -like "*المخزن*" } | Select-Object -First 1
+    Where-Object { $_.Name -like "*المتجر*" } | Select-Object -First 1
 $startMenuRoot = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs"
 $menuLink = Get-ChildItem -Path $startMenuRoot -Filter *.lnk -Recurse -ErrorAction SilentlyContinue |
-    Where-Object { $_.Name -like "*المخزن*" } | Select-Object -First 1
+    Where-Object { $_.Name -like "*المتجر*" } | Select-Object -First 1
 
 if ($deskLink) {
     Note "desktop shortcut: $($deskLink.Name)"

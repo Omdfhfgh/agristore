@@ -1,4 +1,4 @@
-﻿; AgriStore (المخزن) — Windows installer
+﻿; AgriStore / المتجر — Windows installer
 ;
 ; Built by ISCC from the GitHub Actions workflow:
 ;   ISCC.exe /DAppVersion=1.0.0 installer\AgriStore.iss
@@ -17,7 +17,7 @@
 #endif
 
 #define AppName "AgriStore"
-#define AppDisplayName "المخزن — لإدارة المبيعات والمخزون"
+#define AppDisplayName "المتجر"
 #define AppExeName "AgriStore.exe"
 #define AppPublisher "AgriStore"
 #define SourceDir "..\dist\AgriStore"
