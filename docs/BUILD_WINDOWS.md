@@ -10,7 +10,7 @@ Two ways, both one click or one line:
 
 1. On GitHub: **Actions → "Build Windows installer" → Run workflow**, type the
    version (for example `1.0.0`), leave "Publish the installer as a GitHub
-   release asset" ticked, press **Run workflow**. It takes about 8-12 minutes.
+   release asset" ticked, press **Run workflow**. The first build took about five minutes; allow up to fifteen.
 2. Push a tag: `git tag v1.0.0 && git push origin v1.0.0`. A tag always
    publishes a release.
 
