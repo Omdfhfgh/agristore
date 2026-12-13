@@ -4,6 +4,7 @@ Handles SQLite connections, schema migrations, transactions,
 and safe online backups using SQLite backup API.
 """
 import os
+import re
 import sys
 import sqlite3
 import shutil
@@ -142,6 +143,10 @@ class DatabaseManager:
             conn.execute("ALTER TABLE sales_invoices ADD COLUMN discount_type TEXT NOT NULL DEFAULT 'AMOUNT'")
         if "discount_percent" not in sales_cols:
             conn.execute("ALTER TABLE sales_invoices ADD COLUMN discount_percent REAL NOT NULL DEFAULT 0.0")
+        if "credit_applied" not in sales_cols:
+            # Portion of paid_amount that came from the customer's credit balance (not cash received)
+            conn.execute("ALTER TABLE sales_invoices ADD COLUMN credit_applied REAL NOT NULL DEFAULT 0.0")
+        self._backfill_credit_applied(conn)
 
         # 2. products.is_active, customers.is_active, suppliers.is_active, units.is_active for safe archiving
         prod_cols = _table_columns("products")
@@ -246,6 +251,10 @@ class DatabaseManager:
         sr_cols = _table_columns("sales_returns")
         if "unit_name" not in sr_cols:
             conn.execute("ALTER TABLE sales_returns ADD COLUMN unit_name TEXT DEFAULT 'عبوة'")
+        if "refund_method" not in sr_cols:
+            conn.execute("ALTER TABLE sales_returns ADD COLUMN refund_method TEXT NOT NULL DEFAULT 'نقدي'")
+        # Keep invoices that were returned before the paid-after-return rule internally consistent
+        self._realign_returned_invoices(conn)
         conn.execute("CREATE INDEX IF NOT EXISTS idx_sales_returns_invoice ON sales_returns(invoice_id)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_sales_returns_product ON sales_returns(product_id)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_sales_returns_date ON sales_returns(return_date)")
@@ -289,6 +298,62 @@ class DatabaseManager:
                         float(r["legacy_qty"]),
                         float(r["purchase_price"] or 0.0),
                     ))
+
+    def _backfill_credit_applied(self, conn):
+        """
+        Recovers the customer-credit part of paid_amount for invoices saved before the
+        credit_applied column existed. That amount was written into the invoice notes as
+        'تم خصم <amount> ج.م من رصيد العميل الدائن/المقدم'.
+        """
+        cursor = conn.cursor()
+        cursor.execute("""
+            SELECT id, notes FROM sales_invoices
+            WHERE COALESCE(credit_applied, 0) = 0
+              AND notes IS NOT NULL AND notes LIKE '%رصيد العميل%'
+        """)
+        updates = []
+        for row in cursor.fetchall():
+            match = re.search(r"تم خصم\s*([0-9,]+(?:\.[0-9]+)?)\s*ج", row["notes"] or "")
+            if match:
+                try:
+                    amount = float(match.group(1).replace(",", ""))
+                except ValueError:
+                    continue
+                if amount > 0:
+                    updates.append((round(amount, 2), row["id"]))
+        for amount, invoice_id in updates:
+            conn.execute("UPDATE sales_invoices SET credit_applied = ? WHERE id = ?", (amount, invoice_id))
+
+    def _realign_returned_invoices(self, conn):
+        """
+        Makes invoices that already carry returns consistent with the paid-after-return rule:
+        the paid amount can never stay above the invoice value that remains after returns.
+        Idempotent: invoices already in line are left untouched, and customer balances are not
+        modified here (the settlement of old returns was recorded when they were made).
+        """
+        cursor = conn.cursor()
+        cursor.execute("""
+            SELECT s.id, s.total, s.paid_amount, s.remaining_amount,
+                   COALESCE(s.credit_applied, 0) AS credit_applied,
+                   COALESCE((SELECT SUM(sr.total_refund) FROM sales_returns sr WHERE sr.invoice_id = s.id), 0) AS returned_total
+            FROM sales_invoices s
+            WHERE EXISTS (SELECT 1 FROM sales_returns sr WHERE sr.invoice_id = s.id)
+        """)
+        for row in cursor.fetchall():
+            total = float(row["total"] or 0.0)
+            paid = float(row["paid_amount"] or 0.0)
+            credit_used = float(row["credit_applied"] or 0.0)
+            stored_remaining = float(row["remaining_amount"] or 0.0)
+            new_total = round(max(0.0, total - float(row["returned_total"] or 0.0)), 2)
+            new_paid = round(min(paid, new_total), 2)
+            new_remaining = round(max(0.0, new_total - new_paid), 2)
+            new_credit = round(min(credit_used, new_paid), 2)
+            if (abs(new_paid - paid) > 1e-6 or abs(new_credit - credit_used) > 1e-6
+                    or abs(new_remaining - stored_remaining) > 1e-6):
+                conn.execute(
+                    "UPDATE sales_invoices SET paid_amount = ?, remaining_amount = ?, credit_applied = ? WHERE id = ?",
+                    (new_paid, new_remaining, new_credit, row["id"])
+                )
 
     def _ensure_default_settings(self, conn):
         defaults = {
@@ -404,3 +469,4 @@ class DatabaseManager:
                 "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                 (key, str(value))
             )
+

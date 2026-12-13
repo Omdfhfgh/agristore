@@ -3,10 +3,11 @@ Main Application Window for AgriStore (المخزن)
 Modern Redesign matching Screenshot 2:
 1. Vibrant Blue Title Bar (#1685E5) with 3x3 launcher dots, 3D app cube, Arabic title,
    and Windows control buttons (Minimize, Maximize/Restore, Close).
-2. Top Ribbon Toolbar with 13 rounded cards, colorful icons, and active downward indicator.
+2. Top Toolbar: the full coloured action cards (create invoice, products, stock, ...)
+   (navigation lives in the sidebar, not here).
 3. Pale Blue-Gray Application Canvas (#F2F6FC).
 4. Central Workspace holding responsive view cards.
-5. Right Sidebar with Navigation Card (القائمة الرئيسية) and Quick Info Card (معلومات سريعة).
+5. Right Sidebar: one continuous navigation column (القائمة الرئيسية).
 6. Bottom Status Bar with live datetime, system branding, user, and database status.
 """
 from PySide6.QtWidgets import (
@@ -23,6 +24,8 @@ from ui.views.dashboard_view import DashboardView
 from ui.views.pos_view import SalesPOSView
 from ui.views.purchases_view import PurchasesView
 from ui.views.inventory_view import InventoryBatchesView, LowStockView, MovementsView
+from ui.views.returns_view import ReturnsView
+from ui.views.stocktake_view import StocktakeView
 from ui.views.finance_views import CustomersView, SuppliersView, ExpensesView, ReportsView
 from ui.views.settings_view import SettingsView
 from database.db_manager import DatabaseManager
@@ -238,9 +241,12 @@ class MainWindow(QMainWindow):
         self.title_bar = CustomTitleBar(self)
         root_layout.addWidget(self.title_bar)
 
-        # 2. Top Ribbon Toolbar
+        # 2. Top Toolbar (search + printing + quick daily actions)
         self.ribbon = RibbonToolbar(self)
         self.ribbon.action_triggered.connect(self.navigate_to)
+        # The restored toolbar has no search box; wire it only when it exists.
+        if hasattr(self.ribbon, "search_requested"):
+            self.ribbon.search_requested.connect(self.on_global_search)
         root_layout.addWidget(self.ribbon)
         self.tab_bar = None
 
@@ -311,6 +317,16 @@ class MainWindow(QMainWindow):
         self.movements_view = MovementsView(self)
         self.movements_view.data_changed.connect(self.refresh_sidebar_stats)
         self.register_view("movements", self.movements_view)
+
+        # 6a. Stocktaking (جرد المخزون)
+        self.stocktake_view = StocktakeView(self)
+        self.stocktake_view.data_changed.connect(self.refresh_sidebar_stats)
+        self.register_view("stocktake", self.stocktake_view)
+
+        # 6b. Sales Returns log (its own screen, next to حركة المخزون in the sidebar)
+        self.returns_view = ReturnsView(self)
+        self.returns_view.data_changed.connect(self.refresh_sidebar_stats)
+        self.register_view("returns", self.returns_view)
 
         # 7. Low Stock Alerts
         self.low_stock_view = LowStockView(self)
@@ -393,6 +409,10 @@ class MainWindow(QMainWindow):
             self.inventory_view.refresh_data()
         if hasattr(self, "movements_view"):
             self.movements_view.refresh_data()
+        if hasattr(self, "stocktake_view"):
+            self.stocktake_view.refresh_data()
+        if hasattr(self, "returns_view"):
+            self.returns_view.refresh_data()
 
     def navigate_to(self, key: str):
         if key in ("new_invoice", "pos"):
@@ -406,6 +426,14 @@ class MainWindow(QMainWindow):
             )
             if ans == QMessageBox.Yes:
                 self.close()
+            return
+
+        if key == "print_receipt":
+            self.print_last_receipt()
+            return
+
+        if key == "sales_return":
+            self.open_sales_return_workflow()
             return
 
         if key == "backup":
@@ -462,10 +490,40 @@ class MainWindow(QMainWindow):
             self.ribbon.set_active_key(key)
             self.refresh_sidebar_stats()
 
-    def refresh_sidebar_stats(self):
+    def on_global_search(self, text: str):
+        """Toolbar search box: open the products screen and filter it by the typed term."""
+        term = (text or "").strip()
+        self.navigate_to("products")
+        if hasattr(self, "products_view"):
+            self.products_view.inp_search.setText(term)
+
+    def open_sales_return_workflow(self):
+        """Quick daily action: record a sales return straight from the toolbar."""
+        if not hasattr(self, "sales_view"):
+            return
+        self.navigate_to("sales")
+        self.sales_view.open_sales_return_dialog()
+
+    def print_last_receipt(self):
+        """Quick daily action: preview and print the thermal receipt of the last saved invoice."""
         try:
-            stats = self.product_repo.get_summary_stats()
-            self.sidebar.update_stats(stats)
+            rows = self.sales_view.sales_repo.get_sales(limit=1)
+        except Exception:
+            rows = []
+        if not rows:
+            QMessageBox.information(self, "تنبيه", "لا توجد فواتير مبيعات محفوظة لطباعة إيصال لها بعد.")
+            return
+        self.sales_view.print_receipt_by_id(int(rows[0]["id"]))
+
+    def refresh_sidebar_stats(self):
+        """
+        Refreshes the dashboard summary numbers (they used to be drawn in the sidebar).
+        Kept under the same name because the views already emit signals into it.
+        """
+        try:
+            if hasattr(self, "dashboard_view"):
+                self.dashboard_view.refresh_data()
         except Exception:
             pass
+
 

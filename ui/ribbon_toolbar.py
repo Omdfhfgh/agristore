@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (
     QScrollArea
 )
 from PySide6.QtCore import Qt, Signal, QPoint
-from PySide6.QtGui import QPainter, QColor, QPolygon
+from PySide6.QtGui import QPainter, QColor, QPolygon, QFont, QFontMetrics
 from utils.icon_loader import get_pixmap
 
 
@@ -41,17 +41,26 @@ class ToolbarCardButton(QFrame):
         layout.addWidget(self.lbl_icon, 0, Qt.AlignCenter)
 
         # 2. Text Label
+        self._text = text
+        self._font_pt = 8.0
         self.lbl_text = QLabel(text, self)
         self.lbl_text.setAlignment(Qt.AlignCenter)
         layout.addWidget(self.lbl_text, 0, Qt.AlignCenter)
 
-        # Dynamic responsive width so text like 'استعادة احتياطي' never clips
-        fm = self.lbl_text.fontMetrics()
-        req_w = fm.horizontalAdvance(text) + 18
-        card_w = max(70, req_w)
-        self.setFixedSize(card_w, 70)
+        # Responsive width so text like 'استعادة احتياطي' never clips
+        self.relayout(8.0, 18, 70)
 
         self._update_icon()
+        self._update_style()
+
+    def relayout(self, font_pt: float, pad: int, min_width: int):
+        """Re-measures the card for a given label size so all fifteen cards can fit the ribbon."""
+        self._font_pt = font_pt
+        font = QFont(self.lbl_text.font())
+        font.setPointSizeF(font_pt)
+        font.setBold(True)
+        width = max(min_width, QFontMetrics(font).horizontalAdvance(self._text) + pad)
+        self.setFixedSize(width, 70)
         self._update_style()
 
     def _update_icon(self):
@@ -78,7 +87,7 @@ class ToolbarCardButton(QFrame):
                         border-radius: 10px;
                     }
                 """)
-                self.lbl_text.setStyleSheet("background: transparent; border: none; color: #FFFFFF; font-size: 8pt; font-weight: bold;")
+                self.lbl_text.setStyleSheet(f"background: transparent; border: none; color: #FFFFFF; font-size: {self._font_pt}pt; font-weight: bold;")
             elif self._is_hovered:
                 self.setStyleSheet("""
                     ToolbarCardButton {
@@ -87,7 +96,7 @@ class ToolbarCardButton(QFrame):
                         border-radius: 10px;
                     }
                 """)
-                self.lbl_text.setStyleSheet("background: transparent; border: none; color: #15803D; font-size: 8pt; font-weight: bold;")
+                self.lbl_text.setStyleSheet(f"background: transparent; border: none; color: #15803D; font-size: {self._font_pt}pt; font-weight: bold;")
             else:
                 self.setStyleSheet("""
                     ToolbarCardButton {
@@ -96,7 +105,7 @@ class ToolbarCardButton(QFrame):
                         border-radius: 10px;
                     }
                 """)
-                self.lbl_text.setStyleSheet("background: transparent; border: none; color: #166534; font-size: 8pt; font-weight: bold;")
+                self.lbl_text.setStyleSheet(f"background: transparent; border: none; color: #166534; font-size: {self._font_pt}pt; font-weight: bold;")
             return
 
         # Standard card styling
@@ -108,7 +117,7 @@ class ToolbarCardButton(QFrame):
                     border-radius: 10px;
                 }
             """)
-            self.lbl_text.setStyleSheet("background: transparent; border: none; color: #1685E5; font-size: 8pt; font-weight: bold;")
+            self.lbl_text.setStyleSheet(f"background: transparent; border: none; color: #1685E5; font-size: {self._font_pt}pt; font-weight: bold;")
         elif self._is_hovered:
             self.setStyleSheet("""
                 ToolbarCardButton {
@@ -117,7 +126,7 @@ class ToolbarCardButton(QFrame):
                     border-radius: 10px;
                 }
             """)
-            self.lbl_text.setStyleSheet("background: transparent; border: none; color: #1685E5; font-size: 8pt; font-weight: bold;")
+            self.lbl_text.setStyleSheet(f"background: transparent; border: none; color: #1685E5; font-size: {self._font_pt}pt; font-weight: bold;")
         else:
             self.setStyleSheet("""
                 ToolbarCardButton {
@@ -126,7 +135,7 @@ class ToolbarCardButton(QFrame):
                     border-radius: 10px;
                 }
             """)
-            self.lbl_text.setStyleSheet("background: transparent; border: none; color: #172B4D; font-size: 8pt; font-weight: bold;")
+            self.lbl_text.setStyleSheet(f"background: transparent; border: none; color: #172B4D; font-size: {self._font_pt}pt; font-weight: bold;")
 
     def enterEvent(self, event):
         self._is_hovered = True
@@ -191,6 +200,7 @@ class RibbonToolbar(QFrame):
         container_layout.setContentsMargins(0, 0, 0, 0)
         container_layout.setSpacing(6)
         container_layout.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.container_layout = container_layout
 
         # RTL order - 'إنشاء فاتورة' is prominently at far right (first item)
         cards_spec = [
@@ -198,6 +208,8 @@ class RibbonToolbar(QFrame):
             ("المنتجات", "products", "products", False),
             ("المخزون", "inventory", "inventory", False),
             ("حركة المخزون", "movements", "movements", False),
+            ("جرد المخزون", "stocktake", "stocktake", False),
+            ("المرتجعات", "returns", "returns", False),
             ("العملاء", "customers", "customers", False),
             ("الموردون", "suppliers", "suppliers", False),
             ("المصروفات", "expenses", "expenses", False),
@@ -222,6 +234,39 @@ class RibbonToolbar(QFrame):
 
         # Set default active card to products
         self.set_active_key("products")
+        self._fit_cards()
+
+    # Card layouts from roomiest to tightest: fifteen cards must all stay visible.
+    _CARD_LAYOUTS = ((8.0, 18, 70, 6), (7.5, 14, 64, 5), (7.0, 12, 60, 4), (6.5, 10, 56, 3))
+
+    def _card_width(self, button, font_pt: float, pad: int, min_width: int) -> int:
+        font = QFont(button.lbl_text.font())
+        font.setPointSizeF(font_pt)
+        font.setBold(True)
+        return max(min_width, QFontMetrics(font).horizontalAdvance(button._text) + pad)
+
+    def _fit_cards(self):
+        """Shrinks the cards (padding, then spacing, then label size) until all of them fit."""
+        available = self.width() - 12
+        buttons = list(self.buttons.values())
+        if not buttons:
+            return
+        chosen = self._CARD_LAYOUTS[-1]
+        for font_pt, pad, min_width, spacing in self._CARD_LAYOUTS:
+            total = sum(self._card_width(b, font_pt, pad, min_width) for b in buttons)
+            total += spacing * (len(buttons) - 1)
+            if total <= available:
+                chosen = (font_pt, pad, min_width, spacing)
+                break
+        font_pt, pad, min_width, spacing = chosen
+        self.container_layout.setSpacing(spacing)
+        for button in buttons:
+            if button._font_pt != font_pt or button.width() != self._card_width(button, font_pt, pad, min_width):
+                button.relayout(font_pt, pad, min_width)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._fit_cards()
 
     def _on_button_clicked(self, key: str):
         self.set_active_key(key)
@@ -235,3 +280,4 @@ class RibbonToolbar(QFrame):
 
         for key, btn in self.buttons.items():
             btn.set_active(key == target_key)
+

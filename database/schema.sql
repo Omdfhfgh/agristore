@@ -144,6 +144,7 @@ CREATE TABLE IF NOT EXISTS sales_invoices (
     total REAL NOT NULL DEFAULT 0.0,
     paid_amount REAL NOT NULL DEFAULT 0.0,
     remaining_amount REAL NOT NULL DEFAULT 0.0,
+    credit_applied REAL NOT NULL DEFAULT 0.0, -- الجزء المسدد من رصيد العميل الدائن (ليس نقدية محصلة)
     payment_type TEXT NOT NULL DEFAULT 'نقدي', -- 'نقدي', 'آجل', 'جزئي'
     notes TEXT,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -308,6 +309,40 @@ CREATE TABLE IF NOT EXISTS licenses (
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
+-- Stocktaking sessions (جرد المخزون): one row per saved count, with its lines below.
+CREATE TABLE IF NOT EXISTS stocktake_sessions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_number TEXT NOT NULL UNIQUE,
+    session_date DATE NOT NULL,
+    session_time TEXT,
+    items_count INTEGER NOT NULL DEFAULT 0,
+    diff_items_count INTEGER NOT NULL DEFAULT 0,
+    total_surplus_value REAL NOT NULL DEFAULT 0.0,
+    total_shortage_value REAL NOT NULL DEFAULT 0.0,
+    net_value REAL NOT NULL DEFAULT 0.0,
+    notes TEXT,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    operator TEXT DEFAULT 'مدير النظام'
+);
+
+-- Stocktaking lines (أصناف الجرد): the counted quantity and the resulting difference per item.
+CREATE TABLE IF NOT EXISTS stocktake_lines (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id INTEGER NOT NULL,
+    product_id INTEGER,
+    product_code TEXT,
+    product_name TEXT,
+    unit_name TEXT,
+    system_quantity REAL NOT NULL DEFAULT 0.0,
+    counted_quantity REAL NOT NULL DEFAULT 0.0,
+    difference REAL NOT NULL DEFAULT 0.0,
+    unit_cost REAL NOT NULL DEFAULT 0.0,
+    value REAL NOT NULL DEFAULT 0.0,
+    notes TEXT,
+    FOREIGN KEY (session_id) REFERENCES stocktake_sessions(id) ON DELETE CASCADE,
+    FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE SET NULL
+);
+
 -- Create essential performance indexes
 CREATE INDEX IF NOT EXISTS idx_products_code ON products(code);
 CREATE INDEX IF NOT EXISTS idx_products_name ON products(name);
@@ -324,4 +359,5 @@ CREATE INDEX IF NOT EXISTS idx_sales_returns_product ON sales_returns(product_id
 CREATE INDEX IF NOT EXISTS idx_sales_returns_date ON sales_returns(return_date);
 CREATE INDEX IF NOT EXISTS idx_purchases_date ON purchase_invoices(date);
 CREATE INDEX IF NOT EXISTS idx_expenses_date ON expenses(date);
-
+CREATE INDEX IF NOT EXISTS idx_stocktake_lines_session ON stocktake_lines(session_id);
+CREATE INDEX IF NOT EXISTS idx_stocktake_sessions_date ON stocktake_sessions(session_date);

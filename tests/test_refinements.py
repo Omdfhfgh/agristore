@@ -56,7 +56,11 @@ class TestAgriStoreRefinements(unittest.TestCase):
         dlg.close()
 
     def test_req2_ribbon_toolbar_reorganization(self):
-        """Req 2: 'إنشاء فاتورة' is promoted to far-right (index 0) with green styling, no label clipping."""
+        """Req 2: 'إنشاء فاتورة' is promoted to far-right (index 0) with green styling, no label clipping.
+
+        The toolbar no longer repeats the sidebar navigation: it carries the global search box,
+        printing, and the quick daily actions only.
+        """
         tb = RibbonToolbar()
         self.assertGreater(len(tb.buttons), 0)
 
@@ -68,11 +72,23 @@ class TestAgriStoreRefinements(unittest.TestCase):
         self.assertEqual(first_btn.icon_name, "cart_green")
         self.assertTrue(first_btn.is_promoted)
 
-        # Movements action must be labeled "حركة المخزون"
-        self.assertIn("movements", tb.buttons)
-        self.assertEqual(tb.buttons["movements"].lbl_text.text(), "حركة المخزون")
+        # Navigation lives in the sidebar now, so the toolbar must not repeat it
+        self.assertEqual(
+            set(tb.buttons.keys()),
+            {"new_invoice", "purchases", "sales_return", "print_receipt"},
+        )
+        for nav_key in (
+            "dashboard", "products", "inventory", "movements", "low_stock",
+            "customers", "suppliers", "expenses", "reports", "settings",
+            "tools", "backup", "restore", "logout",
+        ):
+            self.assertNotIn(nav_key, tb.buttons, f"{nav_key} is navigation and belongs in the sidebar")
 
-        # Verify buttons have sufficient width for Arabic labels (e.g. استعادة احتياطي)
+        # The global search box replaced the navigation cards
+        self.assertTrue(hasattr(tb, "inp_search"))
+        self.assertIn("بحث", tb.inp_search.placeholderText())
+
+        # Verify buttons have sufficient width for Arabic labels (e.g. طباعة إيصال)
         for key, btn in tb.buttons.items():
             btn_w = btn.width()
             txt = btn.lbl_text.text()
@@ -242,3 +258,4 @@ class TestAgriStoreRefinements(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+

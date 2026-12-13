@@ -349,12 +349,40 @@ class AgriStoreAcceptanceTests(unittest.TestCase):
         self.assertTrue(win.sidebar.btn_new_invoice.isVisible())
         self.assertFalse(hasattr(win.title_bar, "btn_quick_invoice"), "Duplicate Create Invoice button must not be in top title bar!")
 
-        # Verify Quick Information card in RightSidebar is 100% visible and not clipped at 1366x700
-        self.assertTrue(win.sidebar.stats_card.isVisible())
-        self.assertTrue(win.sidebar.lbl_total_products.isVisible())
-        self.assertTrue(win.sidebar.lbl_low_stock.isVisible())
-        self.assertTrue(win.sidebar.lbl_inventory_val.isVisible())
-        self.assertLessEqual(win.sidebar.stats_card.geometry().bottom(), win.sidebar.height())
+        # The sidebar is now one continuous nav column: the Quick Information panel is gone,
+        # and those numbers live on the dashboard as summary cards instead.
+        self.assertFalse(hasattr(win.sidebar, "stats_card"), "Quick Info card must be removed from the sidebar")
+        self.assertFalse(hasattr(win.sidebar, "lbl_total_products"))
+        self.assertFalse(hasattr(win.sidebar, "lbl_low_stock"))
+        self.assertFalse(hasattr(win.sidebar, "lbl_inventory_val"))
+        self.assertFalse(hasattr(win.sidebar, "info_card"))
+
+        win.navigate_to("dashboard")
+        app.processEvents()
+        summary_cards = [
+            win.dashboard_view.card_sales,
+            win.dashboard_view.card_profit,
+            win.dashboard_view.card_cust_debt,
+            win.dashboard_view.card_inv_cost,
+            win.dashboard_view.card_products_count,
+            win.dashboard_view.card_low_stock,
+            win.dashboard_view.card_out_of_stock,
+            win.dashboard_view.card_expiring,
+            win.dashboard_view.card_customers_count,
+            win.dashboard_view.card_suppliers_count,
+        ]
+        for card in summary_cards:
+            self.assertTrue(card.isVisible())
+            self.assertTrue(card.lbl_value.text(), "every summary card must show a value")
+        self.assertLessEqual(
+            summary_cards[-1].mapTo(win.dashboard_view, summary_cards[-1].rect().bottomLeft()).y(),
+            win.dashboard_view.height(),
+            "Dashboard summary cards must fit inside the view",
+        )
+        # The low-stock table left the dashboard (the sidebar has a dedicated screen for it)
+        self.assertFalse(hasattr(win.dashboard_view, "tbl_low_stock"))
+        # ... and the recent-invoices table grew the new columns instead
+        self.assertEqual(win.dashboard_view.tbl_recent_sales.columnCount(), 10)
 
         # 4. Check SalesPOSView invoice controls visibility
         win.open_invoice_workflow()
@@ -660,16 +688,25 @@ class AgriStoreAcceptanceTests(unittest.TestCase):
             self.assertEqual(win2.windowTitle(), expected_jadida)
             self.assertEqual(win2.title_bar.lbl_title.text(), expected_jadida)
 
-            # 3. Verify RightSidebar Quick Info card at 1366x768 and 1920x1080
+            # 3. Verify the sidebar nav column and the dashboard cards at 1366x768 and 1920x1080
             for w, h in [(1366, 720), (1920, 1020)]:
                 win2.resize(w, h)
                 app.processEvents()
                 sb = win2.sidebar
-                self.assertTrue(sb.stats_card.isVisible())
+                self.assertFalse(hasattr(sb, "stats_card"), "Quick Info card must be gone from the sidebar")
+                self.assertEqual(len(sb.buttons), 11, "the sidebar keeps one continuous nav list")
+                last_row = sb.buttons["settings"]
                 self.assertLessEqual(
-                    sb.stats_card.geometry().bottom(),
+                    last_row.mapTo(sb, last_row.rect().bottomLeft()).y(),
                     sb.height(),
-                    f"Quick Info card clipped at {w}x{h}!"
+                    f"Sidebar nav list clipped at {w}x{h}!"
+                )
+                self.assertLessEqual(
+                    win2.dashboard_view.card_suppliers_count.mapTo(
+                        win2.dashboard_view, win2.dashboard_view.card_suppliers_count.rect().bottomLeft()
+                    ).y(),
+                    win2.dashboard_view.height(),
+                    f"Dashboard summary cards clipped at {w}x{h}!"
                 )
 
             # 4. Verify ProductsView pagination controls
@@ -1673,5 +1710,6 @@ class AgriStoreAcceptanceTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
 
 

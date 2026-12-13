@@ -12,6 +12,9 @@ from utils.arabic_search import normalize_arabic
 class SalesRepository:
     def __init__(self):
         self.db = DatabaseManager.get_instance()
+        # Last money settlement applied by create_sales_return (cash refund / customer credit),
+        # exposed so the UI can confirm exactly what happened.
+        self.last_return_settlement = []
 
     def generate_invoice_number(self):
         year = date.today().year
@@ -168,10 +171,11 @@ class SalesRepository:
                 INSERT INTO sales_invoices (
                     invoice_number, date, invoice_time, customer_id, customer_name, subtotal,
                     discount, discount_type, discount_percent, total, paid_amount, remaining_amount,
-                    payment_type, notes, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    credit_applied, payment_type, notes, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, (inv_number, inv_date, inv_time, customer_id, customer_name, subtotal, discount,
-                  discount_type, discount_percent, total, effective_paid, remaining, payment_type, invoice_notes, created_at_local))
+                  discount_type, discount_percent, total, effective_paid, remaining,
+                  round(credit_applied, 2), payment_type, invoice_notes, created_at_local))
 
             invoice_id = cursor.lastrowid
 
@@ -399,6 +403,11 @@ class SalesRepository:
             result = dict(inv)
             result["display_time"] = self.extract_invoice_time(result)
             result["discount_display"] = self.format_discount_display(result)
+            # Part of paid_amount that came from the customer's credit balance (never cash)
+            result["credit_applied"] = round(float(result.get("credit_applied") or 0.0), 2)
+            result["cash_paid_amount"] = round(
+                max(0.0, float(result.get("paid_amount") or 0.0) - result["credit_applied"]), 2
+            )
 
             # Get lines with returned quantities
             cursor.execute("""
@@ -574,6 +583,7 @@ class SalesRepository:
         operator: str = "مدير النظام",
         adjust_customer_balance: bool = True,
         allow_exceptional: bool = False,
+        refund_method: str = "نقدي",
     ):
         """
         Records a sales return atomically:
@@ -604,6 +614,7 @@ class SalesRepository:
             operator = data.get("operator", operator)
             adjust_customer_balance = data.get("adjust_customer_balance", adjust_customer_balance)
             allow_exceptional = data.get("allow_exceptional", allow_exceptional)
+            refund_method = data.get("refund_method", refund_method)
 
         ret_qty = round(float(quantity or 0.0), 4)
         if ret_qty <= 1e-9:
@@ -612,6 +623,8 @@ class SalesRepository:
         cond = str(condition or "SELLABLE").strip().upper()
         if cond not in ("SELLABLE", "DAMAGED"):
             cond = "SELLABLE"
+        # 'نقدي' = the excess is handed back in cash, 'رصيد' = it stays as customer credit
+        settlement_method = self.normalize_refund_method(refund_method)
 
         now_local = datetime.now()
         r_date = (return_date or now_local.strftime("%Y-%m-%d")).strip()
@@ -729,6 +742,9 @@ class SalesRepository:
             return_number = self.generate_return_number(cursor)
             created_return_ids = []
             remaining_to_return = ret_qty
+            # Money settlement is applied once per invoice after all returned lines are written
+            affected_refunds = {}
+            created_ids_by_invoice = {}
 
             # Process return against eligible invoice lines (or exceptional standalone if allow_exceptional)
             if eligible_lines:
@@ -834,12 +850,12 @@ class SalesRepository:
                         INSERT INTO sales_returns (
                             return_number, invoice_id, invoice_line_id, product_id, batch_id,
                             unit_name, quantity, unit_price, unit_cost, total_refund, total_cost,
-                            return_date, return_time, reason, condition, notes, operator
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            return_date, return_time, reason, condition, refund_method, notes, operator
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """, (
                         sub_ret_num, inv_id, line_id, product_id, primary_restored_batch_id,
                         line_unit_name, take_ret, effective_price, avg_ret_cost, total_refund, total_ret_cost,
-                        r_date, r_time, reason_clean, cond, notes_clean, operator
+                        r_date, r_time, reason_clean, cond, settlement_method, notes_clean, operator
                     ))
                     ret_id = cursor.lastrowid
                     created_return_ids.append(ret_id)
@@ -859,16 +875,10 @@ class SalesRepository:
                         take_ret, avg_ret_cost, ret_id, mov_note, operator
                     ))
 
-                    # Adjust customer balance if credit customer
-                    if adjust_customer_balance and cust_id and total_refund > 0:
-                        cursor.execute("SELECT balance FROM customers WHERE id = ?", (cust_id,))
-                        crow = cursor.fetchone()
-                        if crow and float(crow["balance"] or 0.0) > 0:
-                            deduct_bal = min(float(crow["balance"]), total_refund)
-                            cursor.execute(
-                                "UPDATE customers SET balance = MAX(0, balance - ?) WHERE id = ?",
-                                (deduct_bal, cust_id)
-                            )
+                    # The invoice-level money settlement (paid / remaining / refund or credit) is
+                    # applied once per invoice after every returned line is recorded.
+                    affected_refunds[inv_id] = round(affected_refunds.get(inv_id, 0.0) + total_refund, 2)
+                    created_ids_by_invoice.setdefault(inv_id, []).append(ret_id)
 
                     remaining_to_return = round(remaining_to_return - take_ret, 4)
             else:
@@ -895,15 +905,18 @@ class SalesRepository:
                     INSERT INTO sales_returns (
                         return_number, invoice_id, invoice_line_id, product_id, batch_id,
                         unit_name, quantity, unit_price, unit_cost, total_refund, total_cost,
-                        return_date, return_time, reason, condition, notes, operator
+                        return_date, return_time, reason, condition, refund_method, notes, operator
                     ) VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """, (
                     return_number, invoice_id, product_id, target_batch_id,
                     unit_name, ret_qty, u_price, u_cost, total_refund, total_ret_cost,
-                    r_date, r_time, reason_clean, cond, notes_clean, operator
+                    r_date, r_time, reason_clean, cond, settlement_method, notes_clean, operator
                 ))
                 ret_id = cursor.lastrowid
                 created_return_ids.append(ret_id)
+                if invoice_id is not None:
+                    affected_refunds[invoice_id] = round(affected_refunds.get(invoice_id, 0.0) + total_refund, 2)
+                    created_ids_by_invoice.setdefault(invoice_id, []).append(ret_id)
                 mov_type = "SALE_RETURN" if cond == "SELLABLE" else "SALE_RETURN_DAMAGED"
                 cursor.execute("""
                     INSERT INTO stock_movements (
@@ -915,7 +928,122 @@ class SalesRepository:
                     ret_id, f"مرتجع مبيعات استثنائي {return_number} - {reason_clean}", operator
                 ))
 
+            # Apply the invoice-level money settlement: paid after return, remaining after return,
+            # and what happens to any amount the customer had paid above the new invoice value.
+            settlements = []
+            for inv_id, refund_sum in affected_refunds.items():
+                settlement = self._settle_invoice_after_returns(
+                    cursor, inv_id, refund_sum, settlement_method, adjust_customer_balance
+                )
+                if settlement:
+                    settlements.append(settlement)
+                    self._annotate_settlement(cursor, created_ids_by_invoice.get(inv_id, []), settlement)
+            self.last_return_settlement = settlements
+
             return created_return_ids[0], return_number
+
+    @staticmethod
+    def normalize_refund_method(refund_method) -> str:
+        """
+        Maps the return dialog choice to the stored settlement:
+        'نقدي' = the excess is refunded in cash (money out of the drawer),
+        'رصيد' = the excess stays with the shop as customer credit.
+        """
+        raw = str(refund_method or "").strip()
+        if raw in ("رصيد", "رصيد العميل", "credit", "CREDIT", "CUSTOMER_CREDIT"):
+            return "رصيد"
+        return "نقدي"
+
+    def _settle_invoice_after_returns(self, cursor, invoice_id, new_refund_total, refund_method,
+                                      adjust_customer_balance=True):
+        """
+        Re-aligns one invoice with the money the shop actually keeps after a return:
+        - the invoice keeps its original total; returns are credited on top of it
+        - the paid amount drops by the part that exceeds the post-return value of the invoice
+        - that excess is refunded in cash or kept as customer credit, per the return choice
+        Returns a dict describing the settlement.
+        """
+        cursor.execute("""
+            SELECT id, invoice_number, total, paid_amount, remaining_amount, customer_id,
+                   COALESCE(credit_applied, 0) AS credit_applied
+            FROM sales_invoices WHERE id = ?
+        """, (invoice_id,))
+        inv = cursor.fetchone()
+        if not inv:
+            return {}
+
+        total = float(inv["total"] or 0.0)
+        paid = float(inv["paid_amount"] or 0.0)
+        credit_used = float(inv["credit_applied"] or 0.0)
+        customer_id = inv["customer_id"]
+
+        cursor.execute(
+            "SELECT COALESCE(SUM(total_refund), 0) FROM sales_returns WHERE invoice_id = ?",
+            (invoice_id,)
+        )
+        returned_all = round(float(cursor.fetchone()[0] or 0.0), 2)
+        returned_before = round(max(0.0, returned_all - float(new_refund_total or 0.0)), 2)
+
+        new_total = round(max(0.0, total - returned_all), 2)
+        debt_before = round(max(0.0, total - returned_before - paid), 2)
+        excess = round(max(0.0, paid - new_total), 2)
+
+        # Only money the customer actually handed over on this invoice can go back as cash.
+        cash_paid = round(max(0.0, paid - credit_used), 2)
+        if excess <= 0.0 or refund_method == "رصيد":
+            cash_refund = 0.0
+        else:
+            cash_refund = round(min(excess, cash_paid), 2)
+        credit_added = round(excess - cash_refund, 2)
+
+        new_paid = round(max(0.0, paid - excess), 2)
+        new_remaining = round(max(0.0, new_total - new_paid), 2)
+        new_credit_used = round(min(credit_used, new_paid), 2)
+        debt_reduction = round(max(0.0, debt_before - new_remaining), 2)
+
+        cursor.execute(
+            "UPDATE sales_invoices SET paid_amount = ?, remaining_amount = ?, credit_applied = ? WHERE id = ?",
+            (new_paid, new_remaining, new_credit_used, invoice_id)
+        )
+
+        balance_reduction = round(debt_reduction + credit_added, 2)
+        if adjust_customer_balance and customer_id and balance_reduction > 0.001:
+            cursor.execute(
+                "UPDATE customers SET balance = balance - ? WHERE id = ?",
+                (balance_reduction, customer_id)
+            )
+
+        return {
+            "invoice_id": invoice_id,
+            "invoice_number": inv["invoice_number"],
+            "returned_total": returned_all,
+            "new_total": new_total,
+            "new_paid": new_paid,
+            "new_remaining": new_remaining,
+            "excess": excess,
+            "cash_refund": cash_refund,
+            "credit_added": credit_added,
+            "customer_id": customer_id,
+        }
+
+    @staticmethod
+    def _annotate_settlement(cursor, return_ids, settlement):
+        """Writes the money settlement of a return onto the return record itself."""
+        parts = []
+        if float(settlement.get("cash_refund") or 0.0) > 0.001:
+            parts.append(f"رد نقدي {float(settlement['cash_refund']):,.2f} ج.م")
+        if float(settlement.get("credit_added") or 0.0) > 0.001:
+            parts.append(f"رصيد للعميل {float(settlement['credit_added']):,.2f} ج.م")
+        if not parts or not return_ids:
+            return
+        note = "تسوية المبلغ الزائد: " + " + ".join(parts)
+        for rid in return_ids:
+            cursor.execute(
+                "UPDATE sales_returns "
+                "SET notes = CASE WHEN notes IS NULL OR TRIM(notes) = '' THEN ? ELSE notes || ' | ' || ? END "
+                "WHERE id = ?",
+                (note, note, rid)
+            )
 
     def get_sales_returns(self, search="", invoice_id=None, product_id=None, start_date=None, end_date=None, limit=100, offset=0):
         query = """
@@ -958,6 +1086,7 @@ class SalesRepository:
             cursor = conn.cursor()
             cursor.execute(query, params)
             return [dict(r) for r in cursor.fetchall()]
+
 
 
 

@@ -34,8 +34,8 @@
                     <strong>{{ invoice_number }}</strong>
                 </div>
                 <div class="datetime-info">
-                    <p><span>📅</span> التاريخ: {{ invoice_date }}<span style="display:none;">تاريخ الفاتورة: {{ invoice_date }}</span></p>
-                    <p><span>🕒</span> الوقت: {{ invoice_time }}<span style="display:none;">وقت الفاتورة: {{ invoice_time }}</span></p>
+                    <p><span>📅</span> التاريخ: {{ invoice_date }}</p>
+                    <p><span>🕒</span> الوقت: {{ invoice_time }}</p>
                 </div>
             </div>
         </header>
@@ -130,9 +130,15 @@
                     </tr>
                     {% endif %}
                     <tr>
-                        <th>صافي الفاتورة</th>
+                        <th>{{ total_label|default('صافي الفاتورة', true) }}</th>
                         <td>{{ total_formatted }}</td>
                     </tr>
+                    {% if has_returns %}
+                    <tr>
+                        <th>إجمالي المرتجعات</th>
+                        <td>{{ returned_total_formatted }}</td>
+                    </tr>
+                    {% endif %}
                     <tr class="row-paid">
                         <th>المبلغ المدفوع</th>
                         <td>{{ paid_formatted }}</td>
@@ -181,3 +187,4 @@
 </body>
 
 </html>
+
