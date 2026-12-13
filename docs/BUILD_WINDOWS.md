@@ -28,6 +28,9 @@ self-test reports.
 
 ## What the workflow does
 
+The workflow itself only sets up Python and calls `build_scripts/build_ci.ps1`,
+which holds every step below so the same sequence can be run on a normal PC.
+
 1. Checks out the repository and installs the exact versions pinned in
    `requirements.txt` (Python 3.12 x64).
 2. Renders a sales invoice from the source tree and fails the build unless
