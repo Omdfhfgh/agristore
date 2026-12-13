@@ -373,8 +373,27 @@ class DatabaseManager:
             conn.execute("INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)", (k, v))
 
     def get_default_expiry_days(self) -> int:
-        """Returns the fixed 60-day default expiration-warning period."""
-        return 60
+        """
+        Returns the expiry warning window in days, as the shop set it in Settings.
+        Falls back to 60 when the setting is missing or not a positive number.
+        """
+        try:
+            raw = self.get_setting("expiry_warning_days", "60")
+            days = int(float(str(raw).strip()))
+        except (TypeError, ValueError):
+            return 60
+        return days if days > 0 else 60
+
+    def set_expiry_warning_days(self, days: int) -> int:
+        """Stores the expiry warning window and returns the value actually saved."""
+        try:
+            value = int(days)
+        except (TypeError, ValueError):
+            value = 60
+        if value <= 0:
+            value = 60
+        self.set_setting("expiry_warning_days", str(value))
+        return value
 
     def create_pre_deletion_backup(self, entity_type: str = "entity") -> tuple[bool, str]:
         """

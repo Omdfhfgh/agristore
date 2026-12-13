@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QFont
 from services.report_service import ReportService
+from database.db_manager import DatabaseManager
 from database.repositories.batch_repo import BatchRepository
 from database.repositories.product_repo import ProductRepository
 from database.repositories.sales_repo import SalesRepository
@@ -65,6 +66,7 @@ class DashboardView(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.report_srv = ReportService()
+        self.db = DatabaseManager.get_instance()
         self.batch_repo = BatchRepository()
         self.prod_repo = ProductRepository()
         self.sales_repo = SalesRepository()
@@ -90,7 +92,10 @@ class DashboardView(QWidget):
 
         self.card_low_stock = StatMetricCard("أصناف ناقصة (تحت الحد الأدنى)", "0 صنف", "low_stock", "#ea580c", "#fff7ed")
         self.card_out_of_stock = StatMetricCard("أصناف نافذة (صفر مخزون)", "0 صنف", "inventory", "#DC2626", "#fef2f2")
-        self.card_expiring = StatMetricCard("تشغيلات قريبة الانتهاء (60 يوم)", "0 تشغيلة", "barcode", "#7c3aed", "#f5f3ff")
+        self.card_expiring = StatMetricCard(
+            f"تشغيلات قريبة الانتهاء ({self.db.get_default_expiry_days()} يوم)",
+            "0 تشغيلة", "barcode", "#7c3aed", "#f5f3ff"
+        )
         self.card_customers_count = StatMetricCard("عدد العملاء", "0", "customers", "#0284C7", "#f0f9ff")
         self.card_suppliers_count = StatMetricCard("عدد الموردين", "0", "suppliers", "#0F766E", "#f0fdfa")
 
@@ -157,7 +162,9 @@ class DashboardView(QWidget):
     def refresh_data(self):
         fin = self.report_srv.get_financial_summary()
         stats = self.prod_repo.get_summary_stats()
-        expiring = self.batch_repo.get_expiring_batches(60)
+        expiry_window = self.db.get_default_expiry_days()
+        self.card_expiring.lbl_title.setText(f"تشغيلات قريبة الانتهاء ({expiry_window} يوم)")
+        expiring = self.batch_repo.get_expiring_batches(expiry_window)
         expired = self.batch_repo.get_expired_batches()
 
         # Ten cards, each fed from the same source the app already uses

@@ -192,27 +192,43 @@ class FinalFocusedFixesVerificationTest(unittest.TestCase):
     # -------------------------------------------------------------------------
     # TEST 2: EXPIRATION-PERIOD SETTING REMOVAL
     # -------------------------------------------------------------------------
-    def test_05_expiration_dropdown_removed_from_settings(self):
-        """SettingsView must not have cmb_expiry_days and fixed 60 days must be used."""
+    def test_05_expiration_window_is_settable(self):
+        """The expiry warning window is a setting the shop sets, defaulting to 60 days."""
         sv = SettingsView()
-        self.assertFalse(hasattr(sv, "cmb_expiry_days"))
+        self.assertTrue(hasattr(sv, "spn_expiry_days"), "Settings must expose the expiry window field")
 
-        # DatabaseManager must return 60 as fixed default
+        # A database that never had the setting reads 60
+        self.db.set_setting("expiry_warning_days", "")
         self.assertEqual(self.db.get_default_expiry_days(), 60)
 
-        # BatchRepository expiring batches uses 60
-        expiring = self.batch_repo.get_expiring_batches(60)
+        # Saving a value makes every reader use it
+        self.assertEqual(self.db.set_expiry_warning_days(45), 45)
+        self.assertEqual(self.db.get_default_expiry_days(), 45)
+        self.db.set_expiry_warning_days(60)
+        self.assertEqual(self.db.get_default_expiry_days(), 60)
+
+        # BatchRepository takes the window as a parameter, so callers pass the setting
+        expiring = self.batch_repo.get_expiring_batches(self.db.get_default_expiry_days())
         self.assertIsInstance(expiring, list)
 
     # -------------------------------------------------------------------------
     # TEST 3: PROGRAM-PASSWORD SECTION
     # -------------------------------------------------------------------------
     def test_06_single_program_password_group_in_settings(self):
-        """SettingsView must contain exactly ONE 'كلمة سر البرنامج' group box."""
+        """SettingsView must contain exactly ONE 'كلمة سر البرنامج' card."""
+        from PySide6.QtWidgets import QFrame, QLabel
+
         sv = SettingsView()
-        group_boxes = sv.findChildren(QGroupBox)
-        pw_boxes = [gb for gb in group_boxes if "كلمة سر البرنامج" in gb.title()]
-        self.assertEqual(len(pw_boxes), 1, f"Expected exactly 1 program password box, found {len(pw_boxes)}")
+        titles = []
+        for card in sv.findChildren(QFrame):
+            if card.objectName() != "settingsCard":
+                continue
+            for lbl in card.findChildren(QLabel):
+                if lbl.parent() is card and lbl.text():
+                    titles.append(lbl.text())
+                    break
+        pw_cards = [title for title in titles if "كلمة سر البرنامج" in title]
+        self.assertEqual(len(pw_cards), 1, f"Expected exactly 1 program password card, found {len(pw_cards)}")
 
     def test_07_three_password_buttons_exist_and_visible(self):
         """All three password buttons must exist, be visible, and have correct labels."""
@@ -279,3 +295,4 @@ class FinalFocusedFixesVerificationTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+

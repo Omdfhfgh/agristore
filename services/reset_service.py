@@ -145,6 +145,8 @@ class ResetService:
             "purchase_invoice_lines",
             "purchase_invoices",
             "stock_movements",
+            "stocktake_lines",
+            "stocktake_sessions",
             "batches",
             "product_units",
             "products",
@@ -194,3 +196,4 @@ class ResetService:
             return True, f"تم تصفير بيانات البرنامج بنجاح.\n\nتم حفظ نسخة احتياطية آمنة ومفحوصة تلقائياً في:\n{backup_path}"
         except Exception as e:
             return False, f"فشل تنفيذ عملية التصفير وتم التراجع عن التغييرات:\n{str(e)}"
+

@@ -1,6 +1,6 @@
 """
 Inventory Batches, Expiration Alerts, Low-Stock, and Movements Views
-Supports batch-level tracking, configurable expiration warnings (30/60/90 days),
+Supports batch-level tracking, one configurable expiration warning window,
 disposal of expired agricultural chemicals, and full movement history.
 """
 from PySide6.QtWidgets import (
@@ -61,9 +61,7 @@ class InventoryBatchesView(QWidget):
         self.cmb_filter = QComboBox()
         self.cmb_filter.addItems([
             "كل التشغيلات المتاحة بالمخزن",
-            "تشغيلات قريبة الانتهاء (خلال 30 يوم)",
-            "تشغيلات قريبة الانتهاء (خلال 60 يوم)",
-            "تشغيلات قريبة الانتهاء (خلال 90 يوم)",
+            f"تشغيلات قريبة الانتهاء (خلال {self.db.get_default_expiry_days()} يوم)",
             "تشغيلات منتهية الصلاحية (محظور بيعها)"
         ])
         self.cmb_filter.currentIndexChanged.connect(self.refresh_data)
@@ -95,6 +93,11 @@ class InventoryBatchesView(QWidget):
         layout.addWidget(self.table, 1)
 
     def refresh_data(self):
+        window = self.db.get_default_expiry_days()
+        if self.cmb_filter.count() > 1:
+            label = f"تشغيلات قريبة الانتهاء (خلال {window} يوم)"
+            if self.cmb_filter.itemText(1) != label:
+                self.cmb_filter.setItemText(1, label)
         idx = self.cmb_filter.currentIndex()
         rows = []
         if idx == 0:
@@ -117,11 +120,7 @@ class InventoryBatchesView(QWidget):
                 """)
                 rows = [dict(r) for r in c.fetchall()]
         elif idx == 1:
-            rows = self.batch_repo.get_expiring_batches(30)
-        elif idx == 2:
-            rows = self.batch_repo.get_expiring_batches(60)
-        elif idx == 3:
-            rows = self.batch_repo.get_expiring_batches(90)
+            rows = self.batch_repo.get_expiring_batches(self.db.get_default_expiry_days())
         else:
             rows = self.batch_repo.get_expired_batches()
 
@@ -193,10 +192,13 @@ class InventoryBatchesView(QWidget):
 
 
 class LowStockView(QWidget):
-    """Dedicated screen for Low-Stock and Out-of-Stock products."""
+    """Low-stock, out-of-stock and near-expiry products in one list, each row saying why."""
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.prod_repo = ProductRepository()
+        self.batch_repo = BatchRepository()
+        self.db = DatabaseManager.get_instance()
         self.setLayoutDirection(Qt.RightToLeft)
         self._build_ui()
         self.refresh_data()
@@ -210,49 +212,144 @@ class LowStockView(QWidget):
         hdr_frame.setStyleSheet("QFrame { background-color: #fff7ed; border: 1px solid #fdba74; border-radius: 4px; }")
         h_lay = QHBoxLayout(hdr_frame)
         h_lay.setContentsMargins(10, 6, 10, 6)
-        lbl = QLabel("⚠️ كشف نواقص المخزون والأصناف التي وصلت للحد الأدنى للطلب")
-        lbl.setStyleSheet("color: #c2410c; font-weight: bold; font-size: 9.5pt; border: none;")
-        h_lay.addWidget(lbl)
+        self.lbl_header = QLabel("")
+        self.lbl_header.setStyleSheet("color: #c2410c; font-weight: bold; font-size: 9.5pt; border: none;")
+        h_lay.addWidget(self.lbl_header)
         h_lay.addStretch(1)
         layout.addWidget(hdr_frame)
 
         self.table = QTableWidget(self)
         configure_table_columns(self.table, [
-            ("م", "interactive", 40, 45),
-            ("كود الصنف", "interactive", 90, 95),
-            ("اسم المنتج", "stretch", 180, 200),
-            ("التصنيف", "interactive", 110, 115),
-            ("الشركة المنتجة", "interactive", 120, 130),
-            ("الرصيد المتاح", "interactive", 100, 105),
-            ("الحد الأدنى", "interactive", 95, 100),
-            ("الحالة", "interactive", 100, 110),
+            ("م", "interactive", 38, 40),
+            ("الكود", "interactive", 76, 80),
+            ("اسم المنتج", "stretch", 150, 220),
+            ("التصنيف", "interactive", 92, 96),
+            ("الرصيد", "interactive", 76, 80),
+            ("الحد الأدنى", "interactive", 80, 84),
+            ("الانتهاء", "interactive", 96, 100),
+            ("المتبقي (يوم)", "interactive", 86, 90),
+            ("السبب", "interactive", 132, 140),
         ], default_row_height=24)
         apply_readable_table_style(self.table)
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         layout.addWidget(self.table, 1)
 
+    # ------------------------------------------------------------------ #
+    def _collect_rows(self, window: int):
+        """Merges the low-stock products and the near-expiry batches into one row per product."""
+        products = {p["id"]: p for p in self.prod_repo.get_products(limit=1000)}
+        rows = {}
+
+        def entry_for(product_id):
+            product = products.get(product_id) or {}
+            return rows.setdefault(product_id, {
+                "code": product.get("code") or "",
+                "name": product.get("name") or "",
+                "category": product.get("category_name") or "-",
+                "brand": product.get("brand_name") or "-",
+                "quantity": float(product.get("available_quantity") or 0.0),
+                "min_stock": float(product.get("min_stock") or 0.0),
+                "expiry": "",
+                "days": None,
+                "out": False,
+                "low": False,
+                "expired": False,
+                "expiring": False,
+            })
+
+        for product_id, product in products.items():
+            quantity = float(product.get("available_quantity") or 0.0)
+            min_stock = float(product.get("min_stock") or 0.0)
+            if quantity <= min_stock:
+                entry = entry_for(product_id)
+                entry["out"] = quantity <= 0
+                entry["low"] = quantity > 0
+
+        batches = self.batch_repo.get_expiring_batches(window) + self.batch_repo.get_expired_batches()
+        for batch in batches:
+            product_id = batch.get("product_id")
+            if product_id is None:
+                continue
+            days = batch.get("days_left")
+            if days is None:
+                days = -int(batch.get("days_expired") or 0)
+            days = int(days)
+            entry = entry_for(product_id)
+            if entry["days"] is None or days < entry["days"]:
+                entry["days"] = days
+                entry["expiry"] = batch.get("expiry_date") or ""
+            if days < 0:
+                entry["expired"] = True
+            else:
+                entry["expiring"] = True
+
+        def order(item):
+            _product_id, entry = item
+            days = entry["days"]
+            if days is not None and days < 0:
+                return (0, days, entry["name"])
+            if days is not None and days <= window:
+                return (1, days, entry["name"])
+            return (2, -entry["quantity"], entry["name"])
+
+        return [entry for _pid, entry in sorted(rows.items(), key=order)]
+
+    @staticmethod
+    def _status(entry):
+        """The reason text and the colour that belongs to it."""
+        if entry["expired"]:
+            return "منتهي الصلاحية", "#b91c1c", "#fecaca"
+        if entry["expiring"]:
+            return "قرب انتهاء الصلاحية", "#b45309", "#fde68a"
+        if entry["out"]:
+            return "نفذ المخزون", "#b91c1c", "#fe898b"
+        return "قريب من النفاذ", "#92400e", "#f8e08e"
+
     def refresh_data(self):
-        prods = self.prod_repo.get_products(limit=500)
-        low_list = [p for p in prods if float(p.get("available_quantity", 0)) <= float(p.get("min_stock", 0))]
-        self.table.setRowCount(len(low_list))
-        for idx, p in enumerate(low_list):
-            qty = float(p.get("available_quantity", 0))
-            min_s = float(p.get("min_stock", 0))
-            self.table.setItem(idx, 0, QTableWidgetItem(str(idx + 1)))
-            self.table.setItem(idx, 1, QTableWidgetItem(p["code"]))
-            self.table.setItem(idx, 2, QTableWidgetItem(p["name"]))
-            self.table.setItem(idx, 3, QTableWidgetItem(p.get("category_name") or "-"))
-            self.table.setItem(idx, 4, QTableWidgetItem(p.get("brand_name") or "-"))
-            q_item = QTableWidgetItem(format_number(qty))
-            q_item.setForeground(QBrush(QColor("#dc2626")))
-            q_item.setFont(QFont("Segoe UI", 10.5, QFont.Bold))
-            self.table.setItem(idx, 5, q_item)
-            self.table.setItem(idx, 6, QTableWidgetItem(format_number(min_s)))
-            st_item = QTableWidgetItem("نفذ المخزون" if qty <= 0 else "قريب من النفاذ")
-            st_item.setBackground(QBrush(QColor("#fe898b" if qty <= 0 else "#f8e08e")))
-            st_item.setTextAlignment(Qt.AlignCenter)
-            self.table.setItem(idx, 7, st_item)
+        window = self.db.get_default_expiry_days()
+        self.lbl_header.setText(
+            f"⚠️ كشف نواقص المخزون والأصناف القريبة من انتهاء الصلاحية (خلال {window} يوم)"
+        )
+        rows = self._collect_rows(window)
+        self.table.setRowCount(len(rows))
+        for index, entry in enumerate(rows):
+            self.table.setItem(index, 0, QTableWidgetItem(str(index + 1)))
+            self.table.setItem(index, 1, QTableWidgetItem(entry["code"]))
+            name_item = QTableWidgetItem(entry["name"])
+            name_item.setToolTip(entry["name"])
+            self.table.setItem(index, 2, name_item)
+            self.table.setItem(index, 3, QTableWidgetItem(entry["category"]))
+
+            quantity_item = QTableWidgetItem(format_number(entry["quantity"]))
+            quantity_item.setForeground(QBrush(QColor("#dc2626" if entry["out"] else "#0f172a")))
+            quantity_item.setFont(QFont("Segoe UI", 10, QFont.Bold))
+            self.table.setItem(index, 4, quantity_item)
+
+            self.table.setItem(index, 5, QTableWidgetItem(format_number(entry["min_stock"])))
+
+            expiry_item = QTableWidgetItem(fmt_date(entry["expiry"], "-") if entry["expiry"] else "-")
+            expiry_item.setTextAlignment(Qt.AlignCenter)
+            self.table.setItem(index, 6, expiry_item)
+
+            days = entry["days"]
+            if days is None:
+                days_item = QTableWidgetItem("-")
+                days_item.setForeground(QBrush(QColor("#94a3b8")))
+            else:
+                days_item = QTableWidgetItem(f"\u200e{days}\u200e")
+                days_item.setForeground(QBrush(QColor("#b91c1c" if days < 0 else "#b45309")))
+                days_item.setFont(QFont("Segoe UI", 9.5, QFont.Bold))
+            days_item.setTextAlignment(Qt.AlignCenter)
+            self.table.setItem(index, 7, days_item)
+
+            status_text, status_color, status_bg = self._status(entry)
+            status_item = QTableWidgetItem(status_text)
+            status_item.setForeground(QBrush(QColor(status_color)))
+            status_item.setBackground(QBrush(QColor(status_bg)))
+            status_item.setFont(QFont("Segoe UI", 9, QFont.Bold))
+            status_item.setTextAlignment(Qt.AlignCenter)
+            self.table.setItem(index, 8, status_item)
 
 
 class MovementsView(QWidget):

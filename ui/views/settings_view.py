@@ -153,6 +153,13 @@ class SettingsView(QWidget):
         self.inp_currency = QLineEdit()
         self.spn_low_stock = QSpinBox()
         self.spn_low_stock.setRange(1, 5000)
+        self.spn_expiry_days = QSpinBox()
+        self.spn_expiry_days.setRange(1, 365)
+        self.spn_expiry_days.setSuffix(" يوم")
+        self.spn_expiry_days.setToolTip(
+            "عدد الأيام التي يعتبر خلالها الصنف قريباً من انتهاء الصلاحية. "
+            "يستخدمه تنبيه لوحة التحكم وكشف نواقص المخزون وفلتر الصلاحية."
+        )
         self.inp_footer = QLineEdit()
 
         form_shop = QFormLayout()
@@ -161,6 +168,7 @@ class SettingsView(QWidget):
         form_shop.addRow("اسم المتجر / المؤسسة:", self.inp_shop_name)
         form_shop.addRow("رقم الهاتف:", self.inp_phone)
         form_shop.addRow("العنوان:", self.inp_address)
+        form_shop.addRow("تنبيه انتهاء الصلاحية قبل (أيام):", self.spn_expiry_days)
         form_shop.addRow("تذييل فاتورة المبيعات:", self.inp_footer)
         shop_body.addLayout(form_shop)
 
@@ -361,6 +369,7 @@ class SettingsView(QWidget):
         self.inp_currency.setText(self.db.get_setting("currency", "جنيه"))
         try:
             self.spn_low_stock.setValue(int(self.db.get_setting("low_stock_default", "20")))
+            self.spn_expiry_days.setValue(self.db.get_default_expiry_days())
         except ValueError:
             self.spn_low_stock.setValue(20)
 
@@ -393,6 +402,7 @@ class SettingsView(QWidget):
         self.db.set_setting("tax_number", self.inp_tax.text().strip())
         self.db.set_setting("currency", self.inp_currency.text().strip() or "جنيه")
         self.db.set_setting("low_stock_default", str(self.spn_low_stock.value()))
+        self.db.set_expiry_warning_days(self.spn_expiry_days.value())
         self.db.set_setting("invoice_footer", self.inp_footer.text().strip())
         self.settings_updated.emit()
         QMessageBox.information(self, "تم الحفظ", "تم حفظ إعدادات المتجر وتحديث اسم المؤسسة بنجاح!")
