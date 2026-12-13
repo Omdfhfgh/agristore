@@ -7,7 +7,7 @@ from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QFrame, QLabel, QPushButton,
     QLineEdit, QComboBox, QDoubleSpinBox, QDateEdit, QTableWidget,
     QTableWidgetItem, QHeaderView, QAbstractItemView, QMessageBox, QGridLayout,
-    QDialog, QMenu, QStyledItemDelegate
+    QDialog, QFileDialog, QMenu, QStyledItemDelegate
 )
 from PySide6.QtCore import Qt, QDate, QPointF, QRectF, Signal
 from PySide6.QtGui import QFont, QColor, QBrush, QPainter, QPen, QPixmap, QPainterPath
@@ -710,6 +710,12 @@ def _glyph_pixmap(kind: str, color: str, size: int = 18) -> QPixmap:
                         180 * 16, 180 * 16)
         painter.drawArc(QRectF(unit * 0.14, unit * 0.52, unit * 0.60, unit * 0.28),
                         180 * 16, 180 * 16)
+    elif kind == "sheet":
+        painter.drawRoundedRect(QRectF(unit * 0.16, unit * 0.12, unit * 0.68, unit * 0.76),
+                                unit * 0.05, unit * 0.05)
+        painter.drawLine(pt(0.16, 0.38), pt(0.84, 0.38))
+        painter.drawLine(pt(0.16, 0.60), pt(0.84, 0.60))
+        painter.drawLine(pt(0.50, 0.38), pt(0.50, 0.88))
     painter.end()
     return pixmap
 
@@ -767,6 +773,76 @@ class _MetricCard(QFrame):
 
     def set_value(self, text: str):
         self.value_lbl.setText(text)
+
+
+class _ActionCard(QFrame):
+    """A card that runs an action, styled like the metric cards beside it."""
+
+    clicked = Signal()
+
+    def __init__(self, title: str, sub: str, color: str, tint: str, glyph: str, parent=None):
+        super().__init__(parent)
+        self.setObjectName("actionCard")
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFixedHeight(66)
+        self._base_style = (
+            "QFrame#actionCard {"
+            " background-color: #FFFFFF;"
+            " border: 1px solid #E2E8F0;"
+            f" border-right: 4px solid {color};"
+            " border-radius: 8px; }"
+        )
+        self._hover_style = (
+            "QFrame#actionCard {"
+            " background-color: #F7FBFF;"
+            " border: 1px solid #BFDBFE;"
+            f" border-right: 4px solid {color};"
+            " border-radius: 8px; }"
+        )
+        self.setStyleSheet(self._base_style)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(10, 4, 10, 4)
+        layout.setSpacing(0)
+
+        title_lbl = QLabel(title)
+        title_lbl.setStyleSheet(f"color: {color}; font-size: 8.5pt; font-weight: bold; border: none; background: transparent;")
+        title_lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        layout.addWidget(title_lbl)
+
+        value_row = QHBoxLayout()
+        value_row.setContentsMargins(0, 0, 0, 0)
+        value_row.setSpacing(5)
+        hint = QLabel("اضغط للتصدير")
+        hint.setStyleSheet("color: #0F172A; font-size: 11pt; font-weight: bold; border: none; background: transparent;")
+        hint.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        value_row.addWidget(hint, 1)
+
+        badge = QLabel()
+        badge.setFixedSize(32, 32)
+        badge.setAlignment(Qt.AlignCenter)
+        badge.setPixmap(_glyph_pixmap(glyph, color, 18))
+        badge.setStyleSheet(f"background-color: {tint}; border: none; border-radius: 8px;")
+        value_row.addWidget(badge, 0)
+        layout.addLayout(value_row)
+
+        sub_lbl = QLabel(sub)
+        sub_lbl.setStyleSheet("color: #94A3B8; font-size: 7.5pt; border: none; background: transparent;")
+        sub_lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        layout.addWidget(sub_lbl)
+
+    def enterEvent(self, event):
+        self.setStyleSheet(self._hover_style)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self.setStyleSheet(self._base_style)
+        super().leaveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.LeftButton and self.rect().contains(event.position().toPoint()):
+            self.clicked.emit()
+        super().mouseReleaseEvent(event)
 
 
 class _TotalsRowDelegate(QStyledItemDelegate):
@@ -870,9 +946,12 @@ class ReportsView(QWidget):
         layout.addWidget(filter_bar)
         self._filter_bar = filter_bar
 
-        # ---- metric cards ----------------------------------------------
-        cards_row = QHBoxLayout()
-        cards_row.setSpacing(6)
+        # ---- metric cards: 4 across, three rows ------------------------
+        cards_holder = QWidget(self)
+        cards_holder.setLayoutDirection(Qt.RightToLeft)
+        cards_grid = QGridLayout(cards_holder)
+        cards_grid.setContentsMargins(0, 0, 0, 0)
+        cards_grid.setSpacing(6)
         self.cards = {}
         cards_spec = [
             ("sales", "المبيعات", "خلال الفترة", "#1685E5", "#E8F1FB", "cart"),
@@ -881,29 +960,26 @@ class ReportsView(QWidget):
             ("expenses", "المصروفات", "خلال الفترة", "#E94B5A", "#FDECEE", "receipt"),
             ("profit", "الربح", "خلال الفترة", "#15803D", "#E9F7EE", "trend"),
             ("stock_value", "تقييم المخزون الحالي", "حتى الآن — خارج الفترة", "#7C3AED", "#F3EDFD", "cube"),
-        ]
-        for key, card_title, sub, color, tint, glyph in cards_spec:
-            card = _MetricCard(card_title, sub, color, tint, glyph, self)
-            self.cards[key] = card
-            cards_row.addWidget(card, 1)
-        layout.addLayout(cards_row)
-
-        # second row: the accounting detail, same card width as the row above
-        cards_row2 = QHBoxLayout()
-        cards_row2.setSpacing(6)
-        cards_spec2 = [
             ("paid", "المدفوع بعد المرتجعات", "بعد المرتجعات", "#0E7490", "#E6F6F9", "wallet"),
             ("cash", "النقدية المحصلة", "خلال الفترة", "#16A34A", "#EAF7EE", "cash"),
             ("remaining", "المتبقي على العملاء", "خلال الفترة", "#C2410C", "#FDF0E8", "users"),
             ("cogs", "تكلفة البضاعة المباعة", "خلال الفترة", "#475569", "#F1F5F9", "box"),
             ("net_profit", "صافي الربح التقديري", "بعد المصروفات", "#1D4ED8", "#E8EFFC", "coins"),
         ]
-        for key, card_title, sub, color, tint, glyph in cards_spec2:
+        for idx, (key, card_title, sub, color, tint, glyph) in enumerate(cards_spec):
             card = _MetricCard(card_title, sub, color, tint, glyph, self)
             self.cards[key] = card
-            cards_row2.addWidget(card, 1)
-        cards_row2.addStretch(1)
-        layout.addLayout(cards_row2)
+            cards_grid.addWidget(card, idx // 4, idx % 4)
+
+        self.btn_export_card = _ActionCard(
+            "تصدير التقرير", "إكسل · الفترة المحددة", "#0891B2", "#E6F7FA", "sheet", self
+        )
+        self.btn_export_card.clicked.connect(self.export_report)
+        cards_grid.addWidget(self.btn_export_card, 2, 3)
+
+        for column in range(4):
+            cards_grid.setColumnStretch(column, 1)
+        layout.addWidget(cards_holder)
 
         # ---- the two period tables --------------------------------------
         tables_row = QHBoxLayout()
@@ -1088,3 +1164,113 @@ class ReportsView(QWidget):
             "إجمالي التصنيفات",
         )
         self._totals_delegate_cat.set_totals_row(totals_row)
+
+    # ------------------------------------------------------------ export
+    def export_report(self):
+        """Writes the report for the selected range to an Excel workbook."""
+        try:
+            from openpyxl import Workbook
+            from openpyxl.styles import Alignment, Font, PatternFill
+        except Exception:
+            QMessageBox.critical(self, "خطأ في التصدير", "مكتبة openpyxl غير مثبتة، لا يمكن تصدير ملف إكسل.")
+            return
+
+        d_from = self.dt_from.date()
+        d_to = self.dt_to.date()
+        if d_from > d_to:
+            d_from, d_to = d_to, d_from
+        start_iso = d_from.toString("yyyy-MM-dd")
+        end_iso = d_to.toString("yyyy-MM-dd")
+
+        summary = self.report_srv.get_financial_summary(start_iso, end_iso)
+        cat_rows = self.report_srv.get_sales_by_category(start_iso, end_iso)
+        top_rows = self.report_srv.get_top_products(start_iso, end_iso, 10)
+
+        filepath, _ = QFileDialog.getSaveFileName(
+            self, "تصدير التقرير إلى إكسل", f"تقرير_مالي_{end_iso}.xlsx", "Excel Files (*.xlsx)"
+        )
+        if not filepath:
+            return
+
+        try:
+            workbook = Workbook()
+            head_fill = PatternFill(start_color="1685E5", end_color="1685E5", fill_type="solid")
+            head_font = Font(name="Segoe UI", size=11, bold=True, color="FFFFFF")
+
+            def style_header(sheet):
+                for cell in sheet[1]:
+                    cell.fill = head_fill
+                    cell.font = head_font
+                    cell.alignment = Alignment(horizontal="center", vertical="center")
+
+            period = (
+                fmt_date(start_iso) if start_iso == end_iso
+                else f"{fmt_date(start_iso)} ← {fmt_date(end_iso)}"
+            )
+
+            sheet = workbook.active
+            sheet.title = "ملخص"
+            sheet.views.sheetView[0].rightToLeft = True
+            sheet.append(["البند", "القيمة"])
+            style_header(sheet)
+            summary_rows = [
+                ("الفترة", period),
+                ("المبيعات", summary.get("gross_sales", 0.0)),
+                ("المرتجعات", summary.get("total_returns", 0.0)),
+                ("صافي المبيعات", summary.get("total_sales", 0.0)),
+                ("المصروفات", summary.get("total_expenses", 0.0)),
+                ("الربح", summary.get("gross_profit", 0.0)),
+                ("تقييم المخزون الحالي (خارج الفترة)", summary.get("inventory_valuation_cost", 0.0)),
+                ("المدفوع بعد المرتجعات", summary.get("paid_after_returns", 0.0)),
+                ("النقدية المحصلة", summary.get("cash_received", 0.0)),
+                ("المتبقي على العملاء", summary.get("credit_sales", 0.0)),
+                ("تكلفة البضاعة المباعة", summary.get("cogs", 0.0)),
+                ("صافي الربح التقديري", summary.get("net_profit", 0.0)),
+            ]
+            for name, value in summary_rows:
+                sheet.append([name, value])
+            sheet.column_dimensions["A"].width = 34
+            sheet.column_dimensions["B"].width = 18
+
+            cat_sheet = workbook.create_sheet("المبيعات حسب التصنيف")
+            cat_sheet.views.sheetView[0].rightToLeft = True
+            cat_sheet.append(["التصنيف", "عدد البنود", "الكمية", "صافي الإيراد", "الربح"])
+            style_header(cat_sheet)
+            total_lines = 0
+            total_qty = total_revenue = total_profit = 0.0
+            for row in cat_rows:
+                total_lines += int(row.get("items_sold_count") or 0)
+                total_qty += float(row["total_quantity"])
+                total_revenue += float(row["total_revenue"])
+                total_profit += float(row["category_profit"])
+                cat_sheet.append([
+                    row["category_name"],
+                    int(row.get("items_sold_count") or 0),
+                    float(row["total_quantity"]),
+                    float(row["total_revenue"]),
+                    float(row["category_profit"]),
+                ])
+            cat_sheet.append(["إجمالي التصنيفات", total_lines, total_qty, total_revenue, total_profit])
+            for index, width in enumerate([26, 12, 12, 16, 16], start=1):
+                cat_sheet.column_dimensions[cat_sheet.cell(row=1, column=index).column_letter].width = width
+
+            top_sheet = workbook.create_sheet("أفضل الأصناف")
+            top_sheet.views.sheetView[0].rightToLeft = True
+            top_sheet.append(["الصنف", "الكمية", "صافي الإيراد", "الربح"])
+            style_header(top_sheet)
+            for row in top_rows:
+                top_sheet.append([
+                    row["product_name"],
+                    float(row["total_quantity"]),
+                    float(row["total_revenue"]),
+                    float(row["product_profit"]),
+                ])
+            for index, width in enumerate([34, 12, 16, 16], start=1):
+                top_sheet.column_dimensions[top_sheet.cell(row=1, column=index).column_letter].width = width
+
+            workbook.save(filepath)
+        except Exception as exc:
+            QMessageBox.critical(self, "خطأ في التصدير", f"تعذر تصدير الملف:\n{exc}")
+            return
+
+        QMessageBox.information(self, "تم التصدير", f"تم تصدير التقرير إلى:\n{filepath}")
