@@ -163,7 +163,7 @@ if ($publish -eq "true") {
     Write-Host "=== Publishing the GitHub release $tag"
     gh release view $tag --repo $repo *> $null
     if ($LASTEXITCODE -ne 0) {
-        gh release create $tag --repo $repo --title "AgriStore $version" --notes "Windows installer for AgriStore (المخزن) $version. Run the setup file, then activate the copy on each PC with its license file."
+        gh release create $tag --repo $repo --title "المتجر $version" --notes "Windows installer for المتجر $version. Run the setup file, then activate the copy on each PC with its license file."
         if ($LASTEXITCODE -ne 0) { throw "gh release create failed" }
     }
     gh release upload $tag $installer.FullName --repo $repo --clobber
