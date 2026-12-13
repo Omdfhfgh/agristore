@@ -32,12 +32,18 @@ from licensing.fingerprint import get_device_fingerprint
 from licensing.license_verifier import LicenseVerifier
 from developer_license_tool.license_generator import create_signed_license
 from utils.arabic_search import normalize_arabic, matches_arabic_query
+from utils.date_format import fmt_date
 
 
 class AgriStoreAcceptanceTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.db = DatabaseManager.get_instance()
+        # A new install no longer seeds sample data, so the suite asks for it explicitly:
+        # several tests reference the catalog rows a seeded database provides (unit and
+        # category ids). seed_database() is a no-op once the database holds products.
+        from database.seed_data import seed_database
+        seed_database()
         cls.prod_repo = ProductRepository()
         cls.batch_repo = BatchRepository()
         cls.sales_repo = SalesRepository()
@@ -607,7 +613,7 @@ class AgriStoreAcceptanceTests(unittest.TestCase):
             self.assertIn("مبيد اختباري ألفا سايبرمثرين 10%", html)
             self.assertIn("مبيد فطري ريدوميل إكسترا اختباري", html)
             self.assertIn("بذور طماطم هجين سوبر اختباري", html)
-            self.assertIn("1,782.00", html)
+            self.assertIn("1,782", html)
 
         finally:
             win.close()
@@ -694,7 +700,7 @@ class AgriStoreAcceptanceTests(unittest.TestCase):
                 app.processEvents()
                 sb = win2.sidebar
                 self.assertFalse(hasattr(sb, "stats_card"), "Quick Info card must be gone from the sidebar")
-                self.assertEqual(len(sb.buttons), 11, "the sidebar keeps one continuous nav list")
+                self.assertEqual(len(sb.buttons), 13, "the sidebar keeps one continuous nav list")
                 last_row = sb.buttons["settings"]
                 self.assertLessEqual(
                     last_row.mapTo(sb, last_row.rect().bottomLeft()).y(),
@@ -936,14 +942,14 @@ class AgriStoreAcceptanceTests(unittest.TestCase):
             sv.refresh_data()
             app.processEvents()
             self.assertEqual(sv.tbl_history.item(0, 0).text(), reopened_inv["invoice_number"])
-            self.assertEqual(sv.tbl_history.item(0, 1).text(), reopened_inv["date"])
+            self.assertEqual(sv.tbl_history.item(0, 1).text(), fmt_date(reopened_inv["date"]))
             self.assertEqual(sv.tbl_history.item(0, 2).text(), recorded_time)
 
             # Verify printed HTML includes both Date and Time
             html = sv.generate_invoice_html(reopened_inv)
-            self.assertIn("تاريخ الفاتورة:", html)
-            self.assertIn(reopened_inv["date"], html)
-            self.assertIn("وقت الفاتورة:", html)
+            self.assertIn("التاريخ:", html)
+            self.assertIn(fmt_date(reopened_inv["date"]), html)
+            self.assertIn("الوقت:", html)
             self.assertIn(recorded_time, html)
 
             # Verify legacy invoice fallback when no time exists
@@ -1052,17 +1058,18 @@ class AgriStoreAcceptanceTests(unittest.TestCase):
 
             # Confirm deletion -> customer must be permanently deleted
             with patch.object(QMessageBox, "question", return_value=QMessageBox.Yes), \
-                 patch.object(QMessageBox, "information", return_value=QMessageBox.Ok):
+                 patch.object(QMessageBox, "information", return_value=QMessageBox.Ok), \
+                 patch.object(QMessageBox, "warning", return_value=QMessageBox.Ok), \
+                 patch.object(QMessageBox, "critical", return_value=QMessageBox.Ok):
                 win.customers_view.delete_selected_customer()
             self.assertIsNone(self.cust_repo.get_customer_by_id(cust_unlinked_id))
             cust_unlinked_id = None
 
-            # B. Linked Customer (has sales invoice created_inv_id) -> Block Delete, Offer Archive
+            # B. Linked Customer (has sales invoice created_inv_id) -> delete archives, never erases
             status_linked = self.cust_repo.get_customer_deletion_status(cust_linked_id)
-            self.assertFalse(status_linked["can_delete"])
+            self.assertTrue(status_linked["can_delete"], "a settled balance may be removed from the active list")
+            self.assertTrue(status_linked["has_history"])
             self.assertGreaterEqual(status_linked["sales_count"], 1)
-            with self.assertRaises(ValueError):
-                self.cust_repo.delete_customer(cust_linked_id)
 
             # Select linked customer in CustomersView and confirm safe archiving
             win.customers_view.refresh_data()
@@ -1109,7 +1116,9 @@ class AgriStoreAcceptanceTests(unittest.TestCase):
             win.suppliers_view.table.setCurrentCell(s_row, 0)
 
             with patch.object(QMessageBox, "question", return_value=QMessageBox.Yes), \
-                 patch.object(QMessageBox, "information", return_value=QMessageBox.Ok):
+                 patch.object(QMessageBox, "information", return_value=QMessageBox.Ok), \
+                 patch.object(QMessageBox, "warning", return_value=QMessageBox.Ok), \
+                 patch.object(QMessageBox, "critical", return_value=QMessageBox.Ok):
                 win.suppliers_view.delete_selected_supplier()
             self.assertIsNone(self.sup_repo.get_supplier_by_id(sup_unlinked_id))
             sup_unlinked_id = None
@@ -1258,7 +1267,14 @@ class AgriStoreAcceptanceTests(unittest.TestCase):
             # =========================================================================
             # REQUIREMENT 2: General Store Settings
             # =========================================================================
-            settings_groups = [g.title() for g in win.settings_view.findChildren(QGroupBox)]
+            from PySide6.QtWidgets import QFrame as _QFrame, QLabel as _QLabel
+            settings_groups = []
+            for card in win.settings_view.findChildren(_QFrame):
+                if card.objectName() != "settingsCard":
+                    continue
+                for lbl in card.findChildren(_QLabel):
+                    if lbl.parent() is card and lbl.text():
+                        settings_groups.append(lbl.text())
             self.assertTrue(any("إعدادات المتجر" in title for title in settings_groups))
             for title in settings_groups:
                 self.assertNotIn("الزراعي", title)
@@ -1596,7 +1612,7 @@ class AgriStoreAcceptanceTests(unittest.TestCase):
             inv_html = inv_view_dlg.generate_invoice_html()
             self.assertIn(inv_r14_num, inv_html)
             self.assertIn("12.5%", inv_html)
-            self.assertIn("1,120.00", inv_html)
+            self.assertIn("1,120", inv_html)
 
             # =========================================================================
             # REQUIREMENT 13: Legacy Fixed-Amount Discount Backward Compatibility

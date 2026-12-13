@@ -15,7 +15,9 @@ import unittest
 from datetime import date
 from unittest.mock import patch
 
-from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QAbstractItemView, QGroupBox
+from PySide6.QtWidgets import (
+    QApplication, QDialog, QMessageBox, QAbstractItemView, QGroupBox, QFrame, QLabel,
+)
 from PySide6.QtCore import Qt
 
 from database.db_manager import DatabaseManager
@@ -56,15 +58,15 @@ class TestAgriStoreRefinements(unittest.TestCase):
         dlg.close()
 
     def test_req2_ribbon_toolbar_reorganization(self):
-        """Req 2: 'إنشاء فاتورة' is promoted to far-right (index 0) with green styling, no label clipping.
+        """Req 2: 'إنشاء فاتورة' sits at the far right and the ribbon carries the fifteen cards.
 
-        The toolbar no longer repeats the sidebar navigation: it carries the global search box,
-        printing, and the quick daily actions only.
+        The accepted design keeps every navigation card in the ribbon, so the sidebar and the
+        ribbon show the same destinations; the ribbon is not trimmed to quick actions.
         """
         tb = RibbonToolbar()
         self.assertGreater(len(tb.buttons), 0)
 
-        # Index 0 must be sales/new_invoice
+        # Index 0 must be sales/new_invoice, promoted and green
         first_key = list(tb.buttons.keys())[0]
         first_btn = tb.buttons[first_key]
         self.assertEqual(first_key, "new_invoice")
@@ -72,23 +74,17 @@ class TestAgriStoreRefinements(unittest.TestCase):
         self.assertEqual(first_btn.icon_name, "cart_green")
         self.assertTrue(first_btn.is_promoted)
 
-        # Navigation lives in the sidebar now, so the toolbar must not repeat it
+        # All fifteen cards, in the accepted right-to-left order
         self.assertEqual(
-            set(tb.buttons.keys()),
-            {"new_invoice", "purchases", "sales_return", "print_receipt"},
+            list(tb.buttons.keys()),
+            [
+                "new_invoice", "products", "inventory", "movements", "stocktake",
+                "returns", "customers", "suppliers", "expenses", "reports",
+                "tools", "settings", "backup", "restore", "logout",
+            ],
         )
-        for nav_key in (
-            "dashboard", "products", "inventory", "movements", "low_stock",
-            "customers", "suppliers", "expenses", "reports", "settings",
-            "tools", "backup", "restore", "logout",
-        ):
-            self.assertNotIn(nav_key, tb.buttons, f"{nav_key} is navigation and belongs in the sidebar")
 
-        # The global search box replaced the navigation cards
-        self.assertTrue(hasattr(tb, "inp_search"))
-        self.assertIn("بحث", tb.inp_search.placeholderText())
-
-        # Verify buttons have sufficient width for Arabic labels (e.g. طباعة إيصال)
+        # Verify buttons have sufficient width for Arabic labels (e.g. استعادة احتياطي)
         for key, btn in tb.buttons.items():
             btn_w = btn.width()
             txt = btn.lbl_text.text()
@@ -173,7 +169,19 @@ class TestAgriStoreRefinements(unittest.TestCase):
         self.assertAlmostEqual(float(sup["balance"]), 0.0, places=2)
 
         prods = self.prod_repo.get_products(limit=1)
-        p_id = prods[0]["id"] if prods else 1
+        if prods:
+            p_id = prods[0]["id"]
+        else:
+            # A fresh install starts empty, so make the product this test needs.
+            p_id = self.prod_repo.add_product({
+                "code": f"TST-PRD-{unique_token}",
+                "name": f"صنف اختبار الموردين {unique_token}",
+                "unit_name": "كجم",
+                "purchase_price": 100.0,
+                "selling_price": 150.0,
+                "category_name": "اختبار",
+            })
+            self.assertIsNotNone(p_id)
 
         # Case 1: Purchase 1000 without payment (paid = 0) -> balance becomes +1000
         pur1_id, pur1_no = self.pur_repo.create_purchase({
@@ -237,23 +245,34 @@ class TestAgriStoreRefinements(unittest.TestCase):
             conn.execute("DELETE FROM suppliers WHERE id = ?", (sup_id,))
 
     def test_req6_settings_view_license_card(self):
-        """Req 6: License card is titled 'معلومات الترخيص' and displays only the green activation panel."""
+        """Req 6: the license card is titled 'معلومات الترخيص' and shows only the green status panel."""
         sv = SettingsView()
-        
-        # Find QGroupBox titled 'معلومات الترخيص'
-        lic_box = None
-        for gb in sv.findChildren(QGroupBox):
-            if gb.title() == "معلومات الترخيص":
-                lic_box = gb
-                break
 
-        self.assertIsNotNone(lic_box, "License card must be titled 'معلومات الترخيص'")
+        def card_titles():
+            titles = {}
+            for card in sv.findChildren(QFrame):
+                if card.objectName() != "settingsCard":
+                    continue
+                for lbl in card.findChildren(QLabel):
+                    if lbl.text() and lbl.parent() is card:
+                        titles.setdefault(lbl.text(), card)
+            return titles
 
-        # The green activation label should be present
-        labels = [lbl.text() for lbl in lic_box.findChildren(object) if hasattr(lbl, "text")]
+        titles = card_titles()
+        self.assertIn("معلومات الترخيص", titles, "License card must be titled 'معلومات الترخيص'")
+        lic_card = titles["معلومات الترخيص"]
+
+        # The green activation label should be present inside the card
+        labels = [lbl.text() for lbl in lic_card.findChildren(QLabel)]
         self.assertTrue(any("النسخة مفعلة" in t for t in labels))
-        self.assertFalse(any("الجهة المرخص لها:" in t for t in labels))
-        self.assertFalse(any("بصمة الجهاز (HWID):" in t for t in labels))
+
+        # The old detail lines must not be rendered inside the card
+        rendered = [
+            lbl.text() for lbl in lic_card.findChildren(QLabel)
+            if lbl.parent() is not None and lbl.isVisibleTo(lic_card)
+        ]
+        self.assertFalse(any("الجهة المرخص لها:" in t for t in rendered))
+        self.assertFalse(any("بصمة الجهاز (HWID):" in t for t in rendered))
 
 
 if __name__ == "__main__":

@@ -15,7 +15,6 @@ if ROOT_DIR not in sys.path:
     sys.path.insert(0, ROOT_DIR)
 
 from database.db_manager import DatabaseManager
-from database.seed_data import seed_database
 from licensing.license_verifier import LicenseVerifier
 from ui.dialogs.activation_dialog import ActivationDialog
 from ui.main_window import MainWindow
@@ -83,9 +82,10 @@ def main():
         if not license_payload:
             sys.exit(0)
 
-        # 2. Initialize SQLite business database & seed initial catalog only if empty
+        # 2. Initialize the SQLite business database: schema only, no sample data.
+        # A new install starts empty on purpose. database/seed_data.py still holds
+        # seed_database() for tests and for a developer who wants sample rows.
         DatabaseManager.get_instance()
-        seed_database()
 
         # 3. Verify Optional Application Startup Password
         from services.app_auth_service import AppAuthService
@@ -114,4 +114,5 @@ def main():
 
 if __name__ == "__main__":
     main()
+
 
