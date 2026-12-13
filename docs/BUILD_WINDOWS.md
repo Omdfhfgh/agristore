@@ -17,7 +17,7 @@ Two ways, both one click or one line:
 ## Download the installer
 
 ```
-https://github.com/Omdfhfgh/agristore/releases/download/v<version>/AgriStore-Setup-<version>.exe
+https://github.com/Omdfhfgh/agristore/releases/download/v<version>/AlMatgar-Setup-<version>.exe
 ```
 
 For example `v1.0.0` gives
@@ -46,7 +46,7 @@ which holds every step below so the same sequence can be run on a normal PC.
 6. Launches the same copy normally and fails unless a window appears, which
    proves the frozen app starts from that path.
 7. Compiles `installer\AgriStore.iss` with Inno Setup into
-   `release\AgriStore-Setup-<version>.exe` and publishes it.
+   `release\AlMatgar-Setup-<version>.exe` and publishes it.
 
 `--self-test` is a build check only: it renders one sample invoice and exits. It
 does not open the program, read a license or touch the customer's data.

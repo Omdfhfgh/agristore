@@ -32,6 +32,62 @@ function Save-IconOf($targetPath, $outPath) {
 $installer = Get-ChildItem "release\*.exe" | Select-Object -First 1
 if (-not $installer) { throw "no installer in release\" }
 
+function Save-WindowShot($windowHandle, $outPath) {
+    if ($windowHandle -eq 0) { return $false }
+    try {
+        if (-not ("WinShot" -as [type])) {
+            Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+public class WinShot {
+  [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hwnd, IntPtr hdcBlt, uint nFlags);
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
+}
+"@
+        }
+        $rect = New-Object WinShot+RECT
+        [void][WinShot]::GetWindowRect($windowHandle, [ref]$rect)
+        $w = [Math]::Max(1, $rect.Right - $rect.Left)
+        $h = [Math]::Max(1, $rect.Bottom - $rect.Top)
+        $bitmap = New-Object System.Drawing.Bitmap($w, $h)
+        $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+        $hdc = $graphics.GetHdc()
+        $ok = [WinShot]::PrintWindow($windowHandle, $hdc, 2)
+        $graphics.ReleaseHdc($hdc)
+        $graphics.Dispose()
+        $bitmap.Save($outPath, [System.Drawing.Imaging.ImageFormat]::Png)
+        $bitmap.Dispose()
+        return $ok
+    } catch {
+        Write-Warning "  window capture failed: $($_.Exception.Message)"
+        return $false
+    }
+}
+
+Write-Host "=== Capturing the installer's first screen"
+try {
+    $wizard = Start-Process -FilePath $installer.FullName -PassThru
+    $deadline = (Get-Date).AddSeconds(60)
+    while ((Get-Date) -lt $deadline) {
+        Start-Sleep -Seconds 2
+        $wizard.Refresh()
+        if ($wizard.HasExited) { break }
+        if ($wizard.MainWindowHandle -ne 0) { break }
+    }
+    if (-not $wizard.HasExited -and $wizard.MainWindowHandle -ne 0) {
+        Note ("installer window title: '" + $wizard.MainWindowTitle + "'")
+        if (Save-WindowShot $wizard.MainWindowHandle "installer-first-screen.png") {
+            Note "installer first screen captured to installer-first-screen.png"
+        }
+    } else {
+        Write-Warning "  the installer wizard did not show a window to capture"
+    }
+    if (-not $wizard.HasExited) { Stop-Process -Id $wizard.Id -Force }
+} catch {
+    Write-Warning "  installer screen capture skipped: $($_.Exception.Message)"
+}
+
 Write-Host "=== Installing silently: $($installer.Name)"
 $setup = Start-Process -FilePath $installer.FullName -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-" -PassThru -Wait
 if ($setup.ExitCode -ne 0) { throw "the installer exited with code $($setup.ExitCode)" }

@@ -39,6 +39,11 @@ New-Item -ItemType Directory -Force -Path (Split-Path $env:AGRISTORE_DB_PATH) | 
 python agristore_self_test.py --source-only
 if ($LASTEXITCODE -ne 0) { throw "The A4 invoice render check failed on the source tree" }
 
+Write-Host "=== Writing the Windows version resource"
+python build_scripts/make_version_info.py $version "build\version_info.txt"
+if ($LASTEXITCODE -ne 0) { throw "make_version_info.py failed" }
+$env:AGRISTORE_VERSION_FILE = (Resolve-Path "build\version_info.txt").Path
+
 Write-Host "=== Building dist\AgriStore with PyInstaller"
 python -m PyInstaller --noconfirm --clean AgriStore.spec
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed" }
@@ -163,7 +168,7 @@ if ($publish -eq "true") {
     }
     gh release upload $tag $installer.FullName --repo $repo --clobber
     if ($LASTEXITCODE -ne 0) { throw "gh release upload failed" }
-    foreach ($shot in @("window-icon-check.png", "icon-desktop.png", "icon-startmenu.png", "icon-exe.png")) {
+    foreach ($shot in @("window-icon-check.png", "installer-first-screen.png", "icon-desktop.png", "icon-startmenu.png", "icon-exe.png")) {
         if (Test-Path $shot) {
             gh release upload $tag $shot --repo $repo --clobber
             Write-Host "  attached $shot to the release"
