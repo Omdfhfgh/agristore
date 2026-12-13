@@ -32,7 +32,7 @@ from licensing.fingerprint import (
     validate_device_id_format,
 )
 from developer_license_tool import key_store
-from developer_license_tool.key_setup_dialog import KeySetupDialog
+from developer_license_tool.key_setup_dialog import KeySetupDialog, ltr
 
 
 class DeveloperLicenseWindow(QMainWindow):
@@ -82,7 +82,7 @@ class DeveloperLicenseWindow(QMainWindow):
         key_path = key_store.resolve_private_key_path()
         if key_path:
             self.lbl_status.setText(
-                f"مفتاح التوقيع المستخدم: {key_path}\nأدخل معرف جهاز العميل (Device ID) ثم اضغط على «إنشاء ترخيص»."
+                f"مفتاح التوقيع المستخدم: {ltr(key_path)}\nأدخل معرف جهاز العميل (Device ID) ثم اضغط على «إنشاء ترخيص»."
             )
             return True
 
@@ -90,7 +90,7 @@ class DeveloperLicenseWindow(QMainWindow):
         key_path = key_store.resolve_private_key_path()
         if key_path:
             self.lbl_status.setText(
-                f"تم إنشاء مفتاح توقيع جديد: {key_path}\n"
+                f"تم إنشاء مفتاح توقيع جديد: {ltr(key_path)}\n"
                 "أدخل معرف جهاز العميل (Device ID) ثم اضغط على «إنشاء ترخيص»."
             )
             return True

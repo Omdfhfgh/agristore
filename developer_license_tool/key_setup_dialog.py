@@ -24,6 +24,14 @@ from developer_license_tool import key_store
 
 NO_KEY_TITLE = "لا يوجد مفتاح توقيع على هذا الجهاز"
 
+LRI = "\u2066"   # left-to-right isolate
+PDI = "\u2069"   # pop directional isolate
+
+
+def ltr(text: str) -> str:
+    """Keeps a Windows path readable inside the right-to-left panel."""
+    return f"{LRI}{text}{PDI}"
+
 
 class KeySetupDialog(QDialog):
     def __init__(self, parent=None):
@@ -62,7 +70,7 @@ class KeySetupDialog(QDialog):
         intro = QLabel(
             "لإصدار تراخيص للعملاء يحتاج البرنامج إلى مفتاح توقيع خاص (Ed25519). "
             "بحثنا عنه في هذه المسارات ولم نجده:\n"
-            + "\n".join("• " + path for path in key_store.candidate_paths() if path)
+            + "\n".join("• " + ltr(path) for path in key_store.candidate_paths() if path)
             + "\n\nلو عندك مفتاح قديم (developer_private.pem)، حطّه في مجلد keys بجانب البرنامج "
             "أو في %APPDATA%\\AgriStore_Developer\\keys ثم أعد فتح الأداة."
         )
@@ -171,7 +179,7 @@ class KeySetupDialog(QDialog):
             if matches
             else "وهذا المفتاح لا يطابق المفتاح المدمج في نسخ v1.0.x الحالية، فالتراخيص الصادرة به تحتاج نسخة برنامج جديدة."
         )
-        self.lbl_result.setText(f"✅ تم إنشاء مفتاح جديد وحفظه في:\n{path}\n{state}")
+        self.lbl_result.setText(f"✅ تم إنشاء مفتاح جديد وحفظه في:\n{ltr(path)}\n{state}")
         self.lbl_result.setStyleSheet(
             "background-color: #dcfce7; color: #166534; border: 1px solid #86efac; border-radius: 4px;"
             " font-weight: bold; padding: 8px 10px;"
