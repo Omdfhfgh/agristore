@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (
     QTableWidgetItem, QHeaderView, QAbstractItemView, QMessageBox, QGridLayout,
     QDialog, QMenu, QStyledItemDelegate
 )
-from PySide6.QtCore import Qt, QDate, QPointF, Signal
+from PySide6.QtCore import Qt, QDate, QPointF, QRectF, Signal
 from PySide6.QtGui import QFont, QColor, QBrush, QPainter, QPen, QPixmap, QPainterPath
 from database.db_manager import DatabaseManager
 from database.repositories.finance_repos import CustomerRepository, SupplierRepository, ExpenseRepository
@@ -679,6 +679,37 @@ def _glyph_pixmap(kind: str, color: str, size: int = 18) -> QPixmap:
                               pt(0.10, 0.70), pt(0.10, 0.30), pt(0.50, 0.08)])
         painter.drawPolyline([pt(0.10, 0.30), pt(0.50, 0.52), pt(0.90, 0.30)])
         painter.drawLine(pt(0.50, 0.52), pt(0.50, 0.92))
+    elif kind == "cash":
+        painter.drawRoundedRect(QRectF(unit * 0.08, unit * 0.26, unit * 0.84, unit * 0.48),
+                                unit * 0.06, unit * 0.06)
+        painter.drawEllipse(pt(0.50, 0.50), unit * 0.11, unit * 0.11)
+    elif kind == "users":
+        painter.drawEllipse(pt(0.36, 0.32), unit * 0.13, unit * 0.13)
+        painter.drawArc(QRectF(unit * 0.12, unit * 0.52, unit * 0.48, unit * 0.44),
+                        0, 180 * 16)
+        painter.drawArc(QRectF(unit * 0.56, unit * 0.24, unit * 0.30, unit * 0.30),
+                        60 * 16, 240 * 16)
+        painter.drawArc(QRectF(unit * 0.54, unit * 0.56, unit * 0.36, unit * 0.38),
+                        0, 150 * 16)
+    elif kind == "box":
+        painter.drawPolyline([pt(0.10, 0.34), pt(0.50, 0.14), pt(0.90, 0.34),
+                              pt(0.90, 0.70), pt(0.50, 0.90), pt(0.10, 0.70),
+                              pt(0.10, 0.34)])
+        painter.drawLine(pt(0.10, 0.34), pt(0.50, 0.54))
+        painter.drawLine(pt(0.90, 0.34), pt(0.50, 0.54))
+        painter.drawLine(pt(0.50, 0.54), pt(0.50, 0.90))
+    elif kind == "wallet":
+        painter.drawRoundedRect(QRectF(unit * 0.08, unit * 0.28, unit * 0.84, unit * 0.46),
+                                unit * 0.07, unit * 0.07)
+        painter.drawLine(pt(0.08, 0.44), pt(0.92, 0.44))
+        painter.setBrush(QColor(color))
+        painter.drawEllipse(pt(0.74, 0.60), unit * 0.055, unit * 0.055)
+    elif kind == "coins":
+        painter.drawEllipse(pt(0.44, 0.34), unit * 0.30, unit * 0.14)
+        painter.drawArc(QRectF(unit * 0.14, unit * 0.34, unit * 0.60, unit * 0.28),
+                        180 * 16, 180 * 16)
+        painter.drawArc(QRectF(unit * 0.14, unit * 0.52, unit * 0.60, unit * 0.28),
+                        180 * 16, 180 * 16)
     painter.end()
     return pixmap
 
@@ -857,6 +888,23 @@ class ReportsView(QWidget):
             cards_row.addWidget(card, 1)
         layout.addLayout(cards_row)
 
+        # second row: the accounting detail, same card width as the row above
+        cards_row2 = QHBoxLayout()
+        cards_row2.setSpacing(6)
+        cards_spec2 = [
+            ("paid", "المدفوع بعد المرتجعات", "بعد المرتجعات", "#0E7490", "#E6F6F9", "wallet"),
+            ("cash", "النقدية المحصلة", "خلال الفترة", "#16A34A", "#EAF7EE", "cash"),
+            ("remaining", "المتبقي على العملاء", "خلال الفترة", "#C2410C", "#FDF0E8", "users"),
+            ("cogs", "تكلفة البضاعة المباعة", "خلال الفترة", "#475569", "#F1F5F9", "box"),
+            ("net_profit", "صافي الربح التقديري", "بعد المصروفات", "#1D4ED8", "#E8EFFC", "coins"),
+        ]
+        for key, card_title, sub, color, tint, glyph in cards_spec2:
+            card = _MetricCard(card_title, sub, color, tint, glyph, self)
+            self.cards[key] = card
+            cards_row2.addWidget(card, 1)
+        cards_row2.addStretch(1)
+        layout.addLayout(cards_row2)
+
         # ---- the two period tables --------------------------------------
         tables_row = QHBoxLayout()
         tables_row.setSpacing(6)
@@ -888,62 +936,8 @@ class ReportsView(QWidget):
         tables_row.addWidget(cat_panel, 1)
         layout.addLayout(tables_row, 1)
 
-        # ---- per-day breakdown (only for a range) ------------------------
-        self.daily_panel, _, _, self.tbl_daily = self._build_table_panel(
-            "تفصيل يوم بيوم",
-            "كل يوم في الفترة المحددة",
-            [
-                ("التاريخ", "interactive", 132, 140),
-                ("عدد الفواتير", "interactive", 88, 92),
-                ("إجمالي المبيعات", "interactive", 112, 118),
-                ("المرتجعات", "interactive", 96, 102),
-                ("الصافي", "interactive", 96, 102),
-                ("المصروفات", "interactive", 96, 102),
-                ("الربح", "interactive", 96, 102),
-            ],
-        )
-        self.daily_panel.setVisible(False)
-        layout.addWidget(self.daily_panel, 0)
-
         self._totals_delegate_cat = _TotalsRowDelegate(self.tbl_cat)
         self.tbl_cat.setItemDelegate(self._totals_delegate_cat)
-        self._totals_delegate_daily = _TotalsRowDelegate(self.tbl_daily)
-        self.tbl_daily.setItemDelegate(self._totals_delegate_daily)
-
-    def _fit_daily_panel(self):
-        """
-        Gives the per-day panel exactly the height its rows need, and never more than the
-        window can spare: the two upper panels keep their minimum, and when the days do not
-        all fit the panel shows whole rows only, so no row is sliced by the status bar.
-        """
-        rows = self.tbl_daily.rowCount()
-        row_h = self.tbl_daily.rowHeight(0) if rows else 22
-        if row_h <= 0:
-            row_h = 22
-        header_h = max(self.tbl_daily.horizontalHeader().height(), 28)
-        head_h = getattr(self.daily_panel, "head_height", 28)
-        chrome = head_h + header_h + 4
-        needed = chrome + rows * row_h
-
-        margins = self.layout().contentsMargins()
-        spare = (
-            self.height()
-            - margins.top() - margins.bottom()
-            - getattr(self, "_filter_bar", self).height()
-            - next(iter(self.cards.values())).height()
-            - 4 * 3
-            - 150  # the two upper panels never shrink past this
-        )
-        budget = max(chrome + row_h, spare)
-        if needed > budget:
-            whole_rows = max(1, (budget - chrome) // row_h)
-            needed = chrome + whole_rows * row_h
-        self.daily_panel.setFixedHeight(needed)
-
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        if getattr(self, "daily_panel", None) is not None and self.daily_panel.isVisible():
-            self._fit_daily_panel()
 
     def _build_table_panel(self, title: str, sub: str, columns):
         panel = QFrame(self)
@@ -1047,6 +1041,11 @@ class ReportsView(QWidget):
         self.cards["expenses"].set_value(format_currency(summary.get("total_expenses", 0.0)))
         self.cards["profit"].set_value(format_currency(summary.get("gross_profit", 0.0)))
         self.cards["stock_value"].set_value(format_currency(summary.get("inventory_valuation_cost", 0.0)))
+        self.cards["paid"].set_value(format_currency(summary.get("paid_after_returns", 0.0)))
+        self.cards["cash"].set_value(format_currency(summary.get("cash_received", 0.0)))
+        self.cards["remaining"].set_value(format_currency(summary.get("credit_sales", 0.0)))
+        self.cards["cogs"].set_value(format_currency(summary.get("cogs", 0.0)))
+        self.cards["net_profit"].set_value(format_currency(summary.get("net_profit", 0.0)))
 
         # ---- best selling products --------------------------------------
         top_rows = self.report_srv.get_top_products(start_iso, end_iso, 10)
@@ -1089,47 +1088,3 @@ class ReportsView(QWidget):
             "إجمالي التصنيفات",
         )
         self._totals_delegate_cat.set_totals_row(totals_row)
-
-        # ---- per-day breakdown (multi-day ranges only) -------------------
-        multi_day = days > 1
-        self.daily_panel.setVisible(multi_day)
-        if multi_day:
-            daily_rows = self.report_srv.get_daily_breakdown(start_iso, end_iso)
-            self.tbl_daily.setRowCount(len(daily_rows) + 1)
-            sum_invoices = 0
-            sum_gross = sum_returns = sum_net = sum_exp = sum_profit = 0.0
-            for i, r in enumerate(daily_rows):
-                sum_invoices += int(r["invoice_count"])
-                sum_gross += r["gross_sales"]
-                sum_returns += r["returns"]
-                sum_net += r["net_sales"]
-                sum_exp += r["expenses"]
-                sum_profit += r["profit"]
-                self.tbl_daily.setItem(i, 0, self._cell(fmt_date(r["date"]), Qt.AlignRight))
-                self.tbl_daily.setItem(i, 1, self._cell(int(r["invoice_count"])))
-                self.tbl_daily.setItem(i, 2, self._cell(format_cell_money(r["gross_sales"])))
-                self.tbl_daily.setItem(i, 3, self._cell(format_cell_money(r["returns"])))
-                self.tbl_daily.setItem(i, 4, self._cell(format_cell_money(r["net_sales"])))
-                self.tbl_daily.setItem(i, 5, self._cell(format_cell_money(r["expenses"])))
-                self.tbl_daily.setItem(i, 6, self._cell(format_cell_money(r["profit"]), color="#15803D", bold=True))
-
-            daily_totals_row = len(daily_rows)
-            self._fill_totals_row(
-                self.tbl_daily,
-                daily_totals_row,
-                [
-                    f"الإجمالي ({_days_phrase(days)})",
-                    sum_invoices,
-                    f"{sum_gross:,.2f}",
-                    f"{sum_returns:,.2f}",
-                    f"{sum_net:,.2f}",
-                    f"{sum_exp:,.2f}",
-                    f"{sum_profit:,.2f}",
-                ],
-                f"الإجمالي ({_days_phrase(days)})",
-            )
-            self._totals_delegate_daily.set_totals_row(daily_totals_row)
-            self._fit_daily_panel()
-        else:
-            self.tbl_daily.setRowCount(0)
-            self._totals_delegate_daily.set_totals_row(-1)
