@@ -61,10 +61,15 @@ def verify_or_activate_startup(verifier: LicenseVerifier = None, allow_dev_mode:
     return None
 
 
-from utils.icon_loader import get_app_icon
+from utils.icon_loader import get_app_icon, log_app_icon_path_once
 
 
 def main():
+    # One line per run in %LOCALAPPDATA%\AgriStore\logs\app-icon.log naming the icon
+    # file that was found, so a missing or misplaced icon is diagnosable on a
+    # customer machine. Runs for the self-test too.
+    log_app_icon_path_once()
+
     # Build verification hook used by the Windows CI (see docs/BUILD_WINDOWS.md).
     # It renders one sample invoice and exits; it never opens a business screen.
     if "--self-test" in sys.argv:

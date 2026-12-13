@@ -29,6 +29,89 @@ function Save-IconOf($targetPath, $outPath) {
     }
 }
 
+function Get-IconArgbBitmap($icon) {
+    # Flatten to 32bpp ARGB so two icons can be compared pixel by pixel.
+    $source = $icon.ToBitmap()
+    $copy = New-Object System.Drawing.Bitmap($source.Width, $source.Height, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+    $gfx = [System.Drawing.Graphics]::FromImage($copy)
+    $gfx.DrawImage($source, 0, 0, $source.Width, $source.Height)
+    $gfx.Dispose()
+    $source.Dispose()
+    return $copy
+}
+
+function Get-ArtworkMismatch($target, $reference) {
+    # Share of the reference icon's visible pixels whose colour is off by more than
+    # 16/255. Transparent reference pixels are skipped, so corners cannot skew it.
+    $width = [Math]::Min($target.Width, $reference.Width)
+    $height = [Math]::Min($target.Height, $reference.Height)
+    $visible = 0
+    $different = 0
+    for ($y = 0; $y -lt $height; $y++) {
+        for ($x = 0; $x -lt $width; $x++) {
+            $referencePixel = $reference.GetPixel($x, $y)
+            if ($referencePixel.A -le 32) { continue }
+            $visible++
+            $targetPixel = $target.GetPixel($x, $y)
+            $red = [Math]::Abs($targetPixel.R - $referencePixel.R)
+            $green = [Math]::Abs($targetPixel.G - $referencePixel.G)
+            $blue = [Math]::Abs($targetPixel.B - $referencePixel.B)
+            $delta = [Math]::Max([Math]::Max($red, $green), $blue)
+            if ($delta -gt 16) { $different++ }
+        }
+    }
+    if ($visible -eq 0) { return 1.0 }
+    return $different / [double]$visible
+}
+
+function Assert-IconMatches($iconSourcePath, $referenceIcoPath, $label) {
+    # Reads the icon a customer would actually see for $iconSourcePath and compares it
+    # to assets/app_icon.ico. The closest entry of the .ico is the baseline, so a build
+    # that ships a default or stale icon fails instead of only looking wrong in a shot.
+    if (-not (Test-Path $iconSourcePath)) { Problem "$label is missing: $iconSourcePath"; return }
+    if (-not (Test-Path $referenceIcoPath)) { Problem "the reference icon is missing: $referenceIcoPath"; return }
+    try {
+        $extracted = [System.Drawing.Icon]::ExtractAssociatedIcon($iconSourcePath)
+        if ($null -eq $extracted) { Problem "$label carries no icon at all"; return }
+        $target = Get-IconArgbBitmap $extracted
+        $extracted.Dispose()
+        $bestShare = 1.0
+        $bestEntry = 0
+        foreach ($entry in @(16, 24, 32, 48, 64, 128, 256)) {
+            $referenceIcon = $null
+            try {
+                $referenceIcon = New-Object System.Drawing.Icon($referenceIcoPath, $entry, $entry)
+            } catch {
+                $referenceIcon = $null
+            }
+            if ($null -eq $referenceIcon) { continue }
+            $reference = Get-IconArgbBitmap $referenceIcon
+            $referenceIcon.Dispose()
+            if ($reference.Width -ne $target.Width -or $reference.Height -ne $target.Height) {
+                $scaled = New-Object System.Drawing.Bitmap($target.Width, $target.Height, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+                $gfx = [System.Drawing.Graphics]::FromImage($scaled)
+                $gfx.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+                $gfx.DrawImage($reference, 0, 0, $target.Width, $target.Height)
+                $gfx.Dispose()
+                $reference.Dispose()
+                $reference = $scaled
+            }
+            $share = Get-ArtworkMismatch $target $reference
+            $reference.Dispose()
+            if ($share -lt $bestShare) { $bestShare = $share; $bestEntry = $entry }
+        }
+        $target.Dispose()
+        $percent = [Math]::Round($bestShare * 100, 2)
+        if ($bestShare -le 0.03) {
+            Note ("{0} icon is assets/app_icon.ico (closest entry {1}px, {2}% of its pixels differ)" -f $label, $bestEntry, $percent)
+        } else {
+            Problem ("{0} icon is not assets/app_icon.ico (closest entry {1}px, {2}% of its pixels differ)" -f $label, $bestEntry, $percent)
+        }
+    } catch {
+        Problem ("{0} icon could not be compared: {1}" -f $label, $_.Exception.Message)
+    }
+}
+
 $installer = Get-ChildItem "release\*.exe" | Select-Object -First 1
 if (-not $installer) { throw "no installer in release\" }
 
@@ -125,6 +208,15 @@ if ($menuLink) {
 if (Test-Path $installedExe) {
     if (Save-IconOf $installedExe "icon-exe.png") { Note "installed exe icon captured to icon-exe.png" }
 }
+
+Write-Host "=== Checking that the shipped icons are the real ones"
+# The exe icon is what Windows shows in the taskbar, in Alt-Tab and on any shortcut
+# that borrows it, so it is asserted here rather than only captured. A mismatch fails
+# the build.
+$referenceIco = Join-Path (Split-Path $PSScriptRoot -Parent) "assets\app_icon.ico"
+if (Test-Path $installedExe) { Assert-IconMatches $installedExe $referenceIco "installed exe" }
+if ($deskLink) { Assert-IconMatches $deskLink.FullName $referenceIco "desktop shortcut" }
+if ($menuLink) { Assert-IconMatches $menuLink.FullName $referenceIco "Start-menu shortcut" }
 
 Write-Host "=== Running the installed copy's own self-test"
 $dbPath = Join-Path $env:LOCALAPPDATA "AgriStore\data\agristore.db"

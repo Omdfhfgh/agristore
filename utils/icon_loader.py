@@ -4,20 +4,59 @@ Loads offline SVG icons cleanly and provides formatting helpers.
 """
 import os
 import sys
+from datetime import datetime
 from PySide6.QtGui import QIcon, QPixmap, QPainter, QColor
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtCore import Qt, QSize
 
 
+def _candidate_asset_roots():
+    """
+    Every directory that may hold the bundled "assets" folder, most specific first.
+
+    Frozen (PyInstaller one-folder build): sys._MEIPASS is <install>\\_internal, and
+    that is where the spec's datas=[(assets, "assets")] entry lands. The install
+    directory and <install>\\_internal are tried as well, so the icon still resolves
+    if the bundle layout changes between PyInstaller versions. Running from source,
+    the repository root is the root.
+    """
+    roots = []
+    if getattr(sys, "frozen", False):
+        meipass = getattr(sys, "_MEIPASS", None)
+        if meipass:
+            roots.append(meipass)
+        exe_dir = os.path.dirname(os.path.abspath(sys.executable))
+        roots.append(exe_dir)
+        roots.append(os.path.join(exe_dir, "_internal"))
+    roots.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    return roots
+
+
 def _resolve_icons_dir() -> str:
-    if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
-        bundled = os.path.join(sys._MEIPASS, "assets", "icons")
-        if os.path.exists(bundled):
+    for root in _candidate_asset_roots():
+        bundled = os.path.join(root, "assets", "icons")
+        if os.path.isdir(bundled):
             return bundled
     return os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets", "icons")
 
 
 ICONS_DIR = _resolve_icons_dir()
+
+
+def get_app_icon_path() -> str:
+    """
+    Absolute path of assets/app_icon.ico, resolved on its own instead of being
+    derived from ICONS_DIR, so a missing icons folder cannot drag the .ico path off
+    to a directory that only exists on a developer machine.
+
+    Returns the best candidate even when none of them exists, so callers and logs
+    always name a real path.
+    """
+    candidates = [os.path.join(root, "assets", "app_icon.ico") for root in _candidate_asset_roots()]
+    for candidate in candidates:
+        if os.path.exists(candidate):
+            return candidate
+    return candidates[-1]
 
 _icon_cache = {}
 
@@ -60,12 +99,62 @@ def get_pixmap(name: str, size: int = 24) -> QPixmap:
 
 
 def get_app_icon(size: int = 32) -> QIcon:
-    """Returns the official Windows application icon for المخزن."""
-    assets_dir = os.path.dirname(ICONS_DIR)
-    ico_path = os.path.join(assets_dir, "app_icon.ico")
+    """Returns the official Windows application icon for المتجر."""
+    ico_path = get_app_icon_path()
     if os.path.exists(ico_path):
-        return QIcon(ico_path)
+        icon = QIcon(ico_path)
+        if not icon.isNull():
+            return icon
+    # Last resort only: the .ico is missing or unreadable. This draws a plain blue
+    # circle, so log_app_icon_path_once() is what makes that visible afterwards.
     return get_icon("app_icon", size)
+
+
+_ICON_LOG_WRITTEN = False
+
+
+def _icon_log_path() -> str:
+    base = os.environ.get("LOCALAPPDATA") or os.environ.get("APPDATA") or os.path.expanduser("~")
+    return os.path.join(base, "AgriStore", "logs", "app-icon.log")
+
+
+def log_app_icon_path_once() -> str:
+    """
+    Records once per run which icon file the app loaded and where it came from, so a
+    customer reporting a generic window icon can be diagnosed from the log instead of
+    guessed at. Never raises: a missing log folder must not stop startup.
+    """
+    global _ICON_LOG_WRITTEN
+    ico_path = get_app_icon_path()
+    if _ICON_LOG_WRITTEN:
+        return ico_path
+    _ICON_LOG_WRITTEN = True
+    exists = os.path.exists(ico_path)
+    try:
+        size = os.path.getsize(ico_path) if exists else 0
+    except OSError:
+        size = 0
+    line = "%s  app_icon.ico=%s exists=%s size=%d frozen=%s executable=%s icons_dir=%s\n" % (
+        datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        ico_path,
+        exists,
+        size,
+        bool(getattr(sys, "frozen", False)),
+        sys.executable,
+        ICONS_DIR,
+    )
+    try:
+        path = _icon_log_path()
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "a", encoding="utf-8") as fh:
+            fh.write(line)
+    except Exception:
+        pass
+    try:
+        sys.stderr.write(line)
+    except Exception:
+        pass
+    return ico_path
 
 def format_currency(value: float, include_symbol: bool = False) -> str:
     try:
