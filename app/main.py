@@ -66,6 +66,12 @@ from utils.icon_loader import get_app_icon
 
 
 def main():
+    # Build verification hook used by the Windows CI (see docs/BUILD_WINDOWS.md).
+    # It renders one sample invoice and exits; it never opens a business screen.
+    if "--self-test" in sys.argv:
+        from agristore_self_test import run_self_test
+        sys.exit(run_self_test())
+
     app = QApplication.instance() or QApplication(sys.argv)
     app.setApplicationName("AlMakhzan")
     app.setApplicationDisplayName("المخزن — لإدارة المبيعات والمخزون")
