@@ -1,7 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
-        <!-- Isometric 3D Box with Vibrant Orange/Yellow Top, Blue/Red Faces -->
-        <polygon points="24,4 44,15 24,26 4,15" fill="#FFB020"/>
-        <polygon points="24,4 34,9.5 24,15 14,9.5" fill="#FFD166" opacity="0.6"/>
-        <polygon points="4,15 24,26 24,45 4,34" fill="#E94B5A"/>
-        <polygon points="44,15 24,26 24,45 44,34" fill="#1685E5"/>
-    </svg>
