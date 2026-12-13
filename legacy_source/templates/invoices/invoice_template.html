@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{{ invoice_title }} - {{ shop_name }}</title>
+    <style>
+        {{ css_content }}
+    </style>
+</head>
+
+<body>
+
+    <div class="invoice-container">
+        <!-- الترويسة -->
+        <header class="invoice-header">
+            <div class="header-right">
+                <h1 class="company-name">{{ shop_name }}</h1>
+                {% if company_desc %}
+                <p class="company-desc">{{ company_desc }}</p>
+                {% endif %}
+                <ul class="contact-info">
+                    <li><span>📍</span> {{ shop_address }}</li>
+                    <li><span>📞</span> {{ shop_phone }}</li>
+                </ul>
+            </div>
+            <div class="header-left">
+                <div class="invoice-title-box">
+                    <h2>{{ invoice_title }}</h2>
+                </div>
+                <div class="invoice-number-box">
+                    <span>رقم الفاتورة</span>
+                    <strong>{{ invoice_number }}</strong>
+                </div>
+                <div class="datetime-info">
+                    <p><span>📅</span> التاريخ: {{ invoice_date }}<span style="display:none;">تاريخ الفاتورة: {{ invoice_date }}</span></p>
+                    <p><span>🕒</span> الوقت: {{ invoice_time }}<span style="display:none;">وقت الفاتورة: {{ invoice_time }}</span></p>
+                </div>
+            </div>
+        </header>
+
+        <!-- بيانات العميل والفاتورة -->
+        <div class="info-sections">
+            <div class="info-box">
+                <div class="box-title"><span>👤</span> {{ party_section_title }}</div>
+                <table class="info-table">
+                    <tr>
+                        <th>{{ party_name_label }}:</th>
+                        <td>{{ party_name }}</td>
+                    </tr>
+                    <tr>
+                        <th>رقم الهاتف:</th>
+                        <td>{{ party_phone }}</td>
+                    </tr>
+                    <tr>
+                        <th>العنوان:</th>
+                        <td>{{ party_address }}</td>
+                    </tr>
+                    <tr>
+                        <th>الرقم الضريبي:</th>
+                        <td>{{ party_tax_number }}</td>
+                    </tr>
+                </table>
+            </div>
+
+            <div class="info-box">
+                <div class="box-title"><span>📄</span> بيانات الفاتورة</div>
+                <table class="info-table">
+                    <tr>
+                        <th>نوع الفاتورة:</th>
+                        <td>{{ invoice_type }}</td>
+                    </tr>
+                    <tr>
+                        <th>حالة الفاتورة:</th>
+                        <td><span class="status-badge">{{ status_badge }}</span></td>
+                    </tr>
+                    <tr>
+                        <th>طريقة الدفع:</th>
+                        <td>{{ payment_type }}</td>
+                    </tr>
+                    <tr>
+                        <th>مندوب المبيعات:</th>
+                        <td>{{ sales_rep }}</td>
+                    </tr>
+                    <tr>
+                        <th>ملاحظات:</th>
+                        <td>{{ invoice_notes }}</td>
+                    </tr>
+                </table>
+            </div>
+        </div>
+
+        <!-- جدول الأصناف -->
+        <table class="items-table">
+            <thead>
+                <tr>
+                    <th class="col-num">م</th>
+                    <th class="col-name">اسم المنتج</th>
+                    <th class="col-qty">الكمية</th>
+                    <th class="col-price">سعر الوحدة</th>
+                    <th class="col-total">الإجمالي</th>
+                </tr>
+            </thead>
+            <tbody>
+                {{ rows_html }}
+            </tbody>
+        </table>
+
+        <!-- الإجماليات والملاحظات -->
+        <div class="bottom-sections">
+            <div class="notes-box">
+                <div class="box-title"><span>📝</span> ملاحظات</div>
+                <div class="notes-content">
+                    <p>{{ footer_note }}</p>
+                    <p>{{ user_notes }}</p>
+                </div>
+            </div>
+
+            <div class="totals-box">
+                <table class="totals-table">
+                    <tr>
+                        <th>إجمالي الأصناف</th>
+                        <td>{{ subtotal_formatted }}</td>
+                    </tr>
+                    {% if has_discount %}
+                    <tr>
+                        <th>نسبة وقيمة الخصم</th>
+                        <td>{{ discount_display }}</td>
+                    </tr>
+                    {% endif %}
+                    <tr>
+                        <th>صافي الفاتورة</th>
+                        <td>{{ total_formatted }}</td>
+                    </tr>
+                    <tr class="row-paid">
+                        <th>المبلغ المدفوع</th>
+                        <td>{{ paid_formatted }}</td>
+                    </tr>
+                    {% if has_remaining %}
+                    <tr class="row-remaining">
+                        <th>{{ remaining_label }}</th>
+                        <td>{{ remaining_formatted }}</td>
+                    </tr>
+                    {% endif %}
+                </table>
+            </div>
+        </div>
+
+        <!-- التوقيع ورمز الاستجابة السريعة -->
+        <div class="signatures-section">
+            <div class="sig-box">
+                <p>اسم المستلم</p>
+                <div class="dotted-line"></div>
+            </div>
+            <div class="sig-box">
+                <p>توقيع المستلم</p>
+                <div class="dotted-line"></div>
+            </div>
+            <div class="qr-box">
+                <!-- رمز QR تجريبي باستخدام Data URI -->
+                {% if qr_image %}
+                <img src="{{ qr_image }}" alt="QR Code" width="80" height="80">
+                {% endif %}
+                <p>{{ invoice_number }}</p>
+            </div>
+        </div>
+
+        <!-- التذييل -->
+        <footer class="invoice-footer">
+            <div class="footer-left"></div>
+            <div class="footer-center">
+                <span>{{ footer_tagline }}</span>
+            </div>
+            <div class="footer-right">
+                <span>🖨️ {{ print_attribution }}</span>
+            </div>
+        </footer>
+    </div>
+
+</body>
+
+</html>
