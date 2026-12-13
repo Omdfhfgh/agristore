@@ -13,6 +13,7 @@ work_x64_win7_final_validation_20261112/
 /build_scripts/*
 !/build_scripts/build_windows.ps1
 !/build_scripts/build_ci.ps1
+!/build_scripts/build_license_tool.ps1
 
 # Live data, SQLite sidecars and project backups
 backups/

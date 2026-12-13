@@ -31,6 +31,8 @@ from licensing.fingerprint import (
     normalize_device_id,
     validate_device_id_format,
 )
+from developer_license_tool import key_store
+from developer_license_tool.key_setup_dialog import KeySetupDialog
 
 
 class DeveloperLicenseWindow(QMainWindow):
@@ -73,6 +75,34 @@ class DeveloperLicenseWindow(QMainWindow):
             }
         """)
         self._build_ui()
+        self._ensure_signing_key()
+
+    def _ensure_signing_key(self) -> bool:
+        """Shows the key panel when no signing key exists, and reports the key in use."""
+        key_path = key_store.resolve_private_key_path()
+        if key_path:
+            self.lbl_status.setText(
+                f"مفتاح التوقيع المستخدم: {key_path}\nأدخل معرف جهاز العميل (Device ID) ثم اضغط على «إنشاء ترخيص»."
+            )
+            return True
+
+        KeySetupDialog(self).exec()
+        key_path = key_store.resolve_private_key_path()
+        if key_path:
+            self.lbl_status.setText(
+                f"تم إنشاء مفتاح توقيع جديد: {key_path}\n"
+                "أدخل معرف جهاز العميل (Device ID) ثم اضغط على «إنشاء ترخيص»."
+            )
+            return True
+
+        self.lbl_status.setText(
+            "لا يوجد مفتاح توقيع على هذا الجهاز، ولن يتم إصدار أي ترخيص قبل إنشائه أو وضع مفتاح موجود في مجلد keys."
+        )
+        self.lbl_status.setStyleSheet(
+            "background-color: #fee2e2; color: #991b1b; border: 1px solid #f87171; border-radius: 4px;"
+            " font-weight: bold; padding: 7px 10px;"
+        )
+        return False
 
     def _build_ui(self):
         central = QWidget(self)
@@ -331,11 +361,24 @@ class DeveloperLicenseWindow(QMainWindow):
         lic_id = generate_license_id()
         self.inp_lic_id.setText(lic_id)
 
+        key_path = key_store.resolve_private_key_path()
+        if not key_path:
+            self._ensure_signing_key()
+            key_path = key_store.resolve_private_key_path()
+            if not key_path:
+                QMessageBox.warning(
+                    self,
+                    "لا يوجد مفتاح توقيع",
+                    "لن يتم إصدار ترخيص بدون مفتاح توقيع. أنشئ مفتاحاً جديداً من لوحة المفتاح أو ضع مفتاحاً موجوداً في مجلد keys.",
+                )
+                return False
+
         ok, msg, doc = create_signed_license(
             device_fingerprint=raw_hwid,
             license_id=lic_id,
             license_type=self.cmb_type.currentData(),
             product_id=self.inp_product_id.text().strip(),
+            private_key_path=key_path,
         )
         if not ok:
             self.lbl_status.setText(f"❌ فشل إنشاء الترخيص: {msg}")
@@ -428,6 +471,11 @@ class DeveloperLicenseWindow(QMainWindow):
 
 
 def main():
+    if "--self-check" in sys.argv:
+        from developer_license_tool.self_check import run_self_check
+
+        sys.exit(run_self_check())
+
     app = QApplication(sys.argv)
     win = DeveloperLicenseWindow()
     win.show()
