@@ -12,6 +12,7 @@ work_x64_win7_final_validation_20261112/
 # Build scripts: keep only reviewed source inputs; ignore all output here.
 /build_scripts/*
 !/build_scripts/build_windows.ps1
+!/build_scripts/build_ci.ps1
 
 # Live data, SQLite sidecars and project backups
 backups/
