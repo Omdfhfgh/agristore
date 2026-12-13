@@ -9,6 +9,7 @@ import sys
 import re
 import html
 from datetime import datetime
+from utils.date_format import fmt_date
 from database.db_manager import DatabaseManager
 from utils.icon_loader import format_number
 
@@ -140,12 +141,18 @@ class InvoiceRenderService:
             "draft": "مسودة",
         }
         raw_status = str(inv.get("status") or "").strip().lower()
+        ret_tot = float(inv.get("returned_total") or 0.0)
+        has_returns = bool(ret_tot > 0.001)
         if raw_status in status_map:
             status_badge = status_map[raw_status]
         elif raw_status:
             status_badge = inv.get("status")
         else:
-            if remaining <= 0.001:
+            if has_returns and total <= 0.001:
+                status_badge = "مرتجعة"
+            elif has_returns and remaining <= 0.001:
+                status_badge = "مرتجعة جزئياً"
+            elif remaining <= 0.001:
                 status_badge = "مدفوعة"
             elif paid <= 0.001:
                 status_badge = "غير مدفوعة"
@@ -236,6 +243,7 @@ class InvoiceRenderService:
 
         ret_tot = float(inv.get("returned_total") or 0.0)
         has_returns = bool(ret_tot > 0.001)
+        total_label = "صافي الفاتورة بعد المرتجعات" if has_returns else "صافي الفاتورة"
 
         context = {
             "css_content": self._get_css(),
@@ -247,7 +255,7 @@ class InvoiceRenderService:
             "shop_email": html.escape(shop_email),
             "shop_website": html.escape(shop_website),
             "invoice_number": html.escape(str(inv_num)),
-            "invoice_date": html.escape(str(inv_date)),
+            "invoice_date": html.escape(fmt_date(inv_date)),
             "invoice_time": html.escape(str(inv_time)),
             "party_section_title": "بيانات العميل",
             "party_label": "اسم العميل",
@@ -282,6 +290,7 @@ class InvoiceRenderService:
             "has_returns": has_returns,
             "returned_total_raw": ret_tot,
             "returned_total_formatted": fmt_currency(ret_tot),
+            "total_label": html.escape(total_label),
             "qr_image": qr_image,
             "footer_tagline": html.escape(footer_tagline),
             "print_attribution": html.escape(print_attribution),
@@ -325,7 +334,7 @@ class InvoiceRenderService:
             name = item.get("product_name") or item.get("name") or "-"
             unit = item.get("unit_name") or "عبوة"
             batch = item.get("batch_number") or ""
-            exp = item.get("expiry_date") or ""
+            exp = fmt_date(item.get("expiry_date"), "")
             qty = float(item.get("quantity") or 0.0)
             cost = float(item.get("unit_cost") or 0.0)
             line_tot = float(item.get("total_cost") or (qty * cost))
@@ -371,7 +380,7 @@ class InvoiceRenderService:
             "shop_email": html.escape(shop_email),
             "shop_website": html.escape(shop_website),
             "invoice_number": html.escape(str(pur_num)),
-            "invoice_date": html.escape(str(pur_date)),
+            "invoice_date": html.escape(fmt_date(pur_date)),
             "invoice_time": html.escape(str(pur_time)),
             "party_section_title": "بيانات المورد",
             "party_label": "اسم المورد",
@@ -420,11 +429,11 @@ class InvoiceRenderService:
         Renders a printable account statement (كشف حساب عميل أو مورد).
         """
         shop_name = (self.db.get_setting("shop_name", "") or "").strip() or "مؤسسة الشفاء"
-        now_str = datetime.now().strftime("%Y-%m-%d %I:%M %p")
+        now_str = datetime.now().strftime("%d/%m/%Y %I:%M %p")
 
         rows_html = ""
         for idx, e in enumerate(ledger_entries, start=1):
-            e_date = e.get("date") or "-"
+            e_date = fmt_date(e.get("date"))
             e_ref = e.get("reference") or "-"
             e_type = e.get("type_display") or e.get("type") or "-"
             e_notes = e.get("notes") or "-"
@@ -601,13 +610,32 @@ class InvoiceRenderService:
             printer.setPageLayout(page_layout)
 
             doc = QTextDocument()
-            doc.setHtml(html_content)
+            doc.setHtml(self._strip_hidden_html(html_content))
             doc.setPageSize(printer.pageRect(QPrinter.Point).size())
             doc.print_(printer)
             return os.path.exists(output_path) and os.path.getsize(output_path) > 0
         except Exception as e:
             print("Fallback PDF export exception:", e)
             return False
+
+    @staticmethod
+    def _strip_hidden_html(html_content: str) -> str:
+        """
+        QTextDocument has no CSS layout, so an element marked display:none is still drawn.
+        The fallback renderer therefore removes such elements before setting the HTML.
+        """
+        import re as _re
+
+        pattern = _re.compile(
+            r"<(span|div|p|td|th)\b[^>]*style\s*=\s*\"[^\"]*display\s*:\s*none[^\"]*\"[^>]*>.*?</\1\s*>",
+            _re.IGNORECASE | _re.DOTALL,
+        )
+        previous = None
+        cleaned = html_content
+        while previous != cleaned:
+            previous = cleaned
+            cleaned = pattern.sub("", cleaned)
+        return cleaned
 
     def render_to_printer(self, html_content: str, printer) -> bool:
         """
@@ -646,7 +674,7 @@ class InvoiceRenderService:
         # Fallback to QTextDocument if PDF path fails
         try:
             doc = QTextDocument()
-            doc.setHtml(html_content)
+            doc.setHtml(self._strip_hidden_html(html_content))
             doc.print_(printer)
             return True
         except Exception as e:
@@ -685,4 +713,5 @@ class InvoiceRenderService:
     def _fallback_template(self) -> str:
         return """<!DOCTYPE html><html dir="rtl" lang="ar"><head><meta charset="utf-8"><style>{{ css_content }}</style></head>
         <body><div class="invoice-container"><h1>{{ invoice_title }}</h1><p>{{ invoice_number }}</p><div>{{ rows_html }}</div></div></body></html>"""
+
 

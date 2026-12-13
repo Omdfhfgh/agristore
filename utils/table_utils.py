@@ -124,3 +124,60 @@ def adjust_table_column_widths(table: QTableWidget):
         cur_w = table.columnWidth(idx)
         if spec.get("mode") in ("interactive", "fixed") and cur_w < min_w:
             table.setColumnWidth(idx, min_w)
+
+
+def apply_readable_table_style(table, font_pt: float = 10.5, row_height: int = 32, padding: int = 5):
+    """
+    Makes a list screen's data rows easier to read: a larger, slightly heavier and darker
+    data font, taller rows, a little more cell padding, and a header row that stays bold
+    and visually separate. Column minimums are re-checked against the bigger header font so
+    nothing clips, and the widths are only ever grown.
+    """
+    data_font = QFont("Segoe UI", 0)
+    data_font.setPointSizeF(font_pt)
+    data_font.setWeight(QFont.Medium)
+    table.setFont(data_font)
+
+    header = table.horizontalHeader()
+    header_font = QFont(header.font())
+    header_font.setPointSizeF(font_pt + 0.5)
+    header_font.setWeight(QFont.Bold)
+    header.setFont(header_font)
+    header.setMinimumHeight(34)
+
+    table.verticalHeader().setDefaultSectionSize(row_height)
+    table.setWordWrap(False)
+
+    # The size goes through the stylesheet as well: the app sets a global font-size on
+    # widgets, and a stylesheet value beats QWidget.setFont().
+    table.setStyleSheet(
+        table.styleSheet()
+        + f"""
+        QTableWidget {{
+            gridline-color: #E2E8F0;
+            font-family: "Segoe UI";
+            font-size: {font_pt}pt;
+            color: #1E293B;
+        }}
+        QTableWidget::item {{ color: #1E293B; padding: {padding}px 6px; }}
+        QHeaderView::section {{
+            background-color: #E8F1FB;
+            color: #12395C;
+            font-size: {font_pt}pt;
+            font-weight: bold;
+            padding: 6px 4px;
+            border: none;
+            border-bottom: 1px solid #C7D9EC;
+        }}
+        """
+    )
+
+    fm = QFontMetrics(header_font)
+    for idx, spec in enumerate(getattr(table, "_column_specs", []) or []):
+        need = fm.horizontalAdvance(spec.get("header", "")) + 30
+        if spec.get("mode") in ("interactive", "fixed"):
+            current = table.columnWidth(idx)
+            target = max(current, need, spec.get("min_width", 0))
+            if target != current:
+                table.setColumnWidth(idx, target)
+        spec["min_width"] = max(spec.get("min_width", 0), need)

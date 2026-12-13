@@ -89,3 +89,25 @@ def format_number(value: float) -> str:
         return f"{v_round:,.2f}"
     except (ValueError, TypeError):
         return "0"
+
+
+def format_cell_money(value, dash="-"):
+    """Money for a data-table cell: zero shows as a dash so real numbers stand out."""
+    try:
+        amount = float(value or 0.0)
+    except (TypeError, ValueError):
+        return str(value)
+    if abs(amount) < 0.005:
+        return dash
+    return f"{amount:,.2f}"
+
+
+def format_cell_qty(value, dash="-"):
+    """Quantity for a data-table cell: zero shows as a dash."""
+    try:
+        qty = float(value or 0.0)
+    except (TypeError, ValueError):
+        return str(value)
+    if abs(qty) < 1e-9:
+        return dash
+    return format_number(qty)

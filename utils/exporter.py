@@ -90,7 +90,7 @@ def export_products_to_excel(products: list, parent_widget=None):
 
 
 def _build_products_html(products: list, shop_name: str = "نظام إدارة مبيعات ومخزون المبيدات والأسمدة الزراعية") -> str:
-    now_str = datetime.now().strftime("%Y/%m/%d %I:%M %p")
+    now_str = datetime.now().strftime("%d/%m/%Y %I:%M %p")
     rows_html = ""
     for idx, p in enumerate(products, start=1):
         qty = float(p.get("available_quantity", 0))
@@ -200,3 +200,4 @@ def print_products_list(products: list, parent_widget=None):
     except Exception as e:
         if parent_widget:
             QMessageBox.critical(parent_widget, "خطأ في الطباعة", f"تعذر إتمام الطباعة:\n{str(e)}")
+

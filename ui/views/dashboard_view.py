@@ -8,13 +8,14 @@ from PySide6.QtWidgets import (
     QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView, QGridLayout
 )
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QFont, QColor, QBrush
+from PySide6.QtGui import QBrush, QColor, QFont
 from services.report_service import ReportService
 from database.repositories.batch_repo import BatchRepository
 from database.repositories.product_repo import ProductRepository
 from database.repositories.sales_repo import SalesRepository
 from utils.icon_loader import get_pixmap, format_currency, format_number
 from utils.table_utils import configure_table_columns
+from utils.date_format import fmt_date
 
 
 class StatMetricCard(QFrame):
@@ -37,9 +38,13 @@ class StatMetricCard(QFrame):
         text_col = QVBoxLayout()
         text_col.setSpacing(2)
         self.lbl_title = QLabel(title)
-        self.lbl_title.setStyleSheet("color: #475569; font-size: 8.5pt; font-weight: bold;")
+        self.lbl_title.setStyleSheet("color: #475569; font-size: 8pt; font-weight: bold;")
+        self.lbl_title.setWordWrap(True)
         self.lbl_value = QLabel(value)
-        self.lbl_value.setStyleSheet(f"color: {accent_color}; font-size: 12pt; font-weight: bold;")
+        self.lbl_value.setStyleSheet(f"color: {accent_color}; font-size: 11pt; font-weight: bold;")
+        # One line per value: a wrapped amount reads as two numbers.
+        self.lbl_value.setWordWrap(False)
+        self.lbl_value.setMinimumWidth(110)
         text_col.addWidget(self.lbl_title)
         text_col.addWidget(self.lbl_value)
 
@@ -50,7 +55,8 @@ class StatMetricCard(QFrame):
         layout.addWidget(lbl_icon, 0, Qt.AlignLeft | Qt.AlignVCenter)
 
     def set_value(self, val: str):
-        self.lbl_value.setText(val)
+        # Keep a minus in front of the number instead of letting bidi push it to the end.
+        self.lbl_value.setText(f"\u200e{val}\u200e")
 
 
 class DashboardView(QWidget):
@@ -69,120 +75,70 @@ class DashboardView(QWidget):
 
     def _build_ui(self):
         main_layout = QVBoxLayout(self)
-        main_layout.setContentsMargins(8, 8, 8, 6)
-        main_layout.setSpacing(8)
+        main_layout.setContentsMargins(8, 10, 8, 6)
+        main_layout.setSpacing(10)
 
-        # Top Quick Action Banner
-        top_banner = QFrame(self)
-        top_banner.setStyleSheet("""
-            QFrame {
-                background-color: #ffffff;
-                border: 1px solid #D9E3EF;
-                border-radius: 5px;
-            }
-        """)
-        b_layout = QHBoxLayout(top_banner)
-        b_layout.setContentsMargins(10, 6, 10, 6)
-
-        lbl_welcome = QLabel("لوحة التحكم الرئيسية - متابعة المخزون والصلاحيات والمبيعات")
-        lbl_welcome.setStyleSheet("font-size: 10pt; font-weight: bold; color: #1685E5; border: none;")
-        b_layout.addWidget(lbl_welcome)
-        b_layout.addStretch(1)
-
-        for label, target, color in [
-            ("إنشاء فاتورة مبيعات (POS)", "sales", "#20B96B"),
-            ("إدارة المنتجات", "products", "#1685E5"),
-            ("إضافة منتج للمخزن", "purchases", "#1565c0"),
-            ("التقارير المالية", "reports", "#8B5CF6"),
-        ]:
-            btn = QPushButton(label)
-            btn.setCursor(Qt.PointingHandCursor)
-            btn.setFixedHeight(28)
-            btn.setStyleSheet(f"""
-                QPushButton {{
-                    background-color: {color};
-                    color: #ffffff;
-                    font-weight: bold;
-                    font-size: 8.5pt;
-                    border: none;
-                    border-radius: 4px;
-                    padding: 0 10px;
-                }}
-            """)
-            btn.clicked.connect(lambda checked=False, t=target: self.navigate_requested.emit(t))
-            b_layout.addWidget(btn)
-
-        main_layout.addWidget(top_banner)
-
-        # Row of 6 Financial & Inventory Metric Cards
+        # Ten summary cards in two even rows: every number the app already knows, none twice
         grid = QGridLayout()
         grid.setSpacing(8)
 
         self.card_sales = StatMetricCard("إجمالي المبيعات", "0.00 جنيه", "sales", "#20B96B", "#f0fdf4")
         self.card_profit = StatMetricCard("إجمالي الربح التجاري", "0.00 جنيه", "reports", "#1685E5", "#f0f9ff")
-        self.card_inv_cost = StatMetricCard("قيمة المخزون (بسعر الشراء)", "0.00 جنيه", "inventory", "#d97706", "#fffbeb")
-        self.card_cust_debt = StatMetricCard("مديونيات العملاء (الآجل)", "0.00 جنيه", "customers", "#E94B5A", "#fff1f2")
-        self.card_low_stock = StatMetricCard("أصناف قريبة من النفاذ / نافذة", "0 صنف", "low_stock", "#ea580c", "#fff7ed")
-        self.card_expiring = StatMetricCard("تشغيلات قريبة الانتهاء (60 يوم)", "0 تشغيلة", "inventory", "#7c3aed", "#f5f3ff")
+        self.card_cust_debt = StatMetricCard("مديونيات العملاء (الآجل)", "0.00 جنيه", "invoices", "#E94B5A", "#fff1f2")
+        self.card_inv_cost = StatMetricCard("قيمة المخزون (بسعر الشراء)", "0.00 جنيه", "inventory_val", "#d97706", "#fffbeb")
+        self.card_products_count = StatMetricCard("إجمالي المنتجات", "0 صنف", "products", "#4F46E5", "#eef2ff")
 
-        grid.addWidget(self.card_sales, 0, 0)
-        grid.addWidget(self.card_profit, 0, 1)
-        grid.addWidget(self.card_inv_cost, 0, 2)
-        grid.addWidget(self.card_cust_debt, 1, 0)
-        grid.addWidget(self.card_low_stock, 1, 1)
-        grid.addWidget(self.card_expiring, 1, 2)
+        self.card_low_stock = StatMetricCard("أصناف ناقصة (تحت الحد الأدنى)", "0 صنف", "low_stock", "#ea580c", "#fff7ed")
+        self.card_out_of_stock = StatMetricCard("أصناف نافذة (صفر مخزون)", "0 صنف", "inventory", "#DC2626", "#fef2f2")
+        self.card_expiring = StatMetricCard("تشغيلات قريبة الانتهاء (60 يوم)", "0 تشغيلة", "barcode", "#7c3aed", "#f5f3ff")
+        self.card_customers_count = StatMetricCard("عدد العملاء", "0", "customers", "#0284C7", "#f0f9ff")
+        self.card_suppliers_count = StatMetricCard("عدد الموردين", "0", "suppliers", "#0F766E", "#f0fdfa")
+
+        for index, card in enumerate((
+            self.card_sales,
+            self.card_profit,
+            self.card_cust_debt,
+            self.card_inv_cost,
+            self.card_products_count,
+            self.card_low_stock,
+            self.card_out_of_stock,
+            self.card_expiring,
+            self.card_customers_count,
+            self.card_suppliers_count,
+        )):
+            grid.addWidget(card, index // 5, index % 5)
+        for column in range(5):
+            grid.setColumnStretch(column, 1)
+
         main_layout.addLayout(grid)
 
-        # Two Side-by-Side Tables: Left = Low Stock & Expiry Alerts, Right = Recent Sales
-        tables_row = QHBoxLayout()
-        tables_row.setSpacing(8)
-
-        # Table 1: Low stock products
-        low_frame = QFrame(self)
-        low_frame.setStyleSheet("QFrame { background-color: #ffffff; border: 1px solid #D9E3EF; border-radius: 4px; }")
-        low_lay = QVBoxLayout(low_frame)
-        low_lay.setContentsMargins(6, 6, 6, 6)
-        lbl_t1 = QLabel("⚠️ تنبيهات نواقص المخزون (الأصناف الحرجة)")
-        lbl_t1.setStyleSheet("color: #b45309; font-weight: bold; font-size: 9pt; border: none;")
-        low_lay.addWidget(lbl_t1)
-
-        self.tbl_low_stock = QTableWidget(self)
-        configure_table_columns(self.tbl_low_stock, [
-            ("الكود", "interactive", 75, 80),
-            ("اسم الصنف", "stretch", 150, 170),
-            ("التصنيف", "interactive", 100, 105),
-            ("المتاح", "interactive", 75, 80),
-            ("الحد الأدنى", "interactive", 80, 85),
-        ], default_row_height=24)
-        self.tbl_low_stock.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        self.tbl_low_stock.setSelectionBehavior(QAbstractItemView.SelectRows)
-        low_lay.addWidget(self.tbl_low_stock)
-
-        # Table 2: Recent Sales Invoices
+        # Recent sales invoices: takes the whole freed area (full width, taller, more rows)
         sales_frame = QFrame(self)
         sales_frame.setStyleSheet("QFrame { background-color: #ffffff; border: 1px solid #D9E3EF; border-radius: 4px; }")
         sales_lay = QVBoxLayout(sales_frame)
         sales_lay.setContentsMargins(6, 6, 6, 6)
-        lbl_t2 = QLabel("🧾 أحدث فواتير المبيعات")
+        lbl_t2 = QLabel("🧾 أحدث فواتير المبيعات (انقر مرتين على أي فاتورة لفتحها)")
         lbl_t2.setStyleSheet("color: #1685E5; font-weight: bold; font-size: 9pt; border: none;")
         sales_lay.addWidget(lbl_t2)
 
         self.tbl_recent_sales = QTableWidget(self)
         configure_table_columns(self.tbl_recent_sales, [
             ("رقم الفاتورة", "interactive", 105, 110),
-            ("التاريخ", "interactive", 90, 95),
-            ("العميل", "stretch", 140, 160),
+            ("التاريخ", "interactive", 85, 90),
+            ("العميل", "stretch", 130, 150),
+            ("عدد الأصناف", "interactive", 80, 85),
+            ("الحالة", "interactive", 105, 115),
             ("الإجمالي", "interactive", 90, 95),
             ("المدفوع", "interactive", 90, 95),
+            ("المتبقي", "interactive", 90, 95),
+            ("طريقة الدفع", "interactive", 85, 90),
+            ("الكاشير", "interactive", 95, 100),
         ], default_row_height=24)
         self.tbl_recent_sales.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.tbl_recent_sales.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.tbl_recent_sales.doubleClicked.connect(self._on_recent_sale_double_clicked)
-        sales_lay.addWidget(self.tbl_recent_sales)
-
-        tables_row.addWidget(low_frame, 1)
-        tables_row.addWidget(sales_frame, 1)
-        main_layout.addLayout(tables_row, 1)
+        sales_lay.addWidget(self.tbl_recent_sales, 1)
+        main_layout.addWidget(sales_frame, 1)
 
     def _on_recent_sale_double_clicked(self, index):
         row = index.row()
@@ -204,37 +160,78 @@ class DashboardView(QWidget):
         expiring = self.batch_repo.get_expiring_batches(60)
         expired = self.batch_repo.get_expired_batches()
 
+        # Ten cards, each fed from the same source the app already uses
         self.card_sales.set_value(format_currency(fin["total_sales"], True))
         self.card_profit.set_value(format_currency(fin["gross_profit"], True))
-        self.card_inv_cost.set_value(format_currency(fin["inventory_valuation_cost"], True))
         self.card_cust_debt.set_value(format_currency(fin["total_customer_debt"], True))
-
-        low_total = stats["low_stock_count"] + stats["out_of_stock_count"]
-        self.card_low_stock.set_value(f"{low_total} صنف ({stats['out_of_stock_count']} نافذ)")
+        self.card_inv_cost.set_value(format_currency(fin["inventory_valuation_cost"], True))
+        self.card_products_count.set_value(f"{format_number(stats['total_products'])} صنف")
+        self.card_low_stock.set_value(f"{format_number(stats['low_stock_count'])} صنف")
+        self.card_out_of_stock.set_value(f"{format_number(stats['out_of_stock_count'])} صنف")
         self.card_expiring.set_value(f"{len(expiring)} قريب ({len(expired)} منتهي)")
+        self.card_customers_count.set_value(format_number(stats["customers_count"]))
+        self.card_suppliers_count.set_value(format_number(stats["suppliers_count"]))
 
-        # Populate low stock table
-        all_prods = self.prod_repo.get_products(limit=200)
-        low_prods = [p for p in all_prods if float(p.get("available_quantity", 0)) <= float(p.get("min_stock", 0))]
-        self.tbl_low_stock.setRowCount(len(low_prods))
-        for idx, p in enumerate(low_prods):
-            self.tbl_low_stock.setItem(idx, 0, QTableWidgetItem(p["code"]))
-            self.tbl_low_stock.setItem(idx, 1, QTableWidgetItem(p["name"]))
-            self.tbl_low_stock.setItem(idx, 2, QTableWidgetItem(p.get("category_name") or ""))
-            qty_item = QTableWidgetItem(format_number(p["available_quantity"]))
-            qty_item.setForeground(QBrush(QColor("#dc2626")))
-            qty_item.setFont(QFont("Segoe UI", 8.5, QFont.Bold))
-            self.tbl_low_stock.setItem(idx, 3, qty_item)
-            self.tbl_low_stock.setItem(idx, 4, QTableWidgetItem(format_number(p["min_stock"])))
-
-        # Populate recent sales
-        recent_sales = self.sales_repo.get_sales(limit=20)
+        # Populate recent sales (more rows now that the table owns the whole area)
+        recent_sales = self.sales_repo.get_sales(limit=50)
         self.tbl_recent_sales.setRowCount(len(recent_sales))
         for idx, s in enumerate(recent_sales):
             it0 = QTableWidgetItem(s["invoice_number"])
             it0.setData(Qt.UserRole, s["id"])
             self.tbl_recent_sales.setItem(idx, 0, it0)
-            self.tbl_recent_sales.setItem(idx, 1, QTableWidgetItem(s["date"]))
-            self.tbl_recent_sales.setItem(idx, 2, QTableWidgetItem(s.get("display_customer_name") or "عميل نقدي"))
-            self.tbl_recent_sales.setItem(idx, 3, QTableWidgetItem(f"{float(s['total']):.2f}"))
-            self.tbl_recent_sales.setItem(idx, 4, QTableWidgetItem(f"{float(s['paid_amount']):.2f}"))
+            self.tbl_recent_sales.setItem(idx, 1, QTableWidgetItem(fmt_date(s.get("date"), "")))
+            self.tbl_recent_sales.setItem(
+                idx, 2, QTableWidgetItem(s.get("display_customer_name") or "عميل نقدي")
+            )
+            self.tbl_recent_sales.setItem(
+                idx, 3, QTableWidgetItem(format_number(s.get("item_count") or 0))
+            )
+
+            status_item = QTableWidgetItem(self._invoice_status_text(s))
+            status_item.setForeground(QBrush(QColor(self._invoice_status_color(s))))
+            status_item.setFont(QFont("Segoe UI", 8.5, QFont.Bold))
+            self.tbl_recent_sales.setItem(idx, 4, status_item)
+
+            self.tbl_recent_sales.setItem(idx, 5, QTableWidgetItem(f"{float(s['total']):,.2f}"))
+            self.tbl_recent_sales.setItem(idx, 6, QTableWidgetItem(f"{float(s['paid_amount']):,.2f}"))
+
+            remaining = float(s.get("display_remaining_amount", 0.0) or 0.0)
+            if remaining < -0.005:
+                remaining_item = QTableWidgetItem(f"رصيد {abs(remaining):,.2f}")
+            else:
+                remaining_item = QTableWidgetItem(f"{max(0.0, remaining):,.2f}")
+            self.tbl_recent_sales.setItem(idx, 7, remaining_item)
+
+            self.tbl_recent_sales.setItem(idx, 8, QTableWidgetItem(str(s.get("payment_type") or "نقدي")))
+            self.tbl_recent_sales.setItem(
+                idx, 9, QTableWidgetItem(str(s.get("sales_rep") or "مدير النظام"))
+            )
+
+    @staticmethod
+    def _invoice_status_text(sale: dict) -> str:
+        """مدفوعة / مدفوعة جزئياً / آجلة / مرتجعة, derived from the saved amounts."""
+        returned = float(sale.get("returned_total") or 0.0)
+        total = float(sale.get("display_total", sale.get("total") or 0.0) or 0.0)
+        paid = float(sale.get("paid_amount") or 0.0)
+        remaining = float(sale.get("display_remaining_amount", total - paid) or 0.0)
+        if returned > 0.001 and total <= 0.001:
+            return "مرتجعة"
+        if returned > 0.001:
+            return "مرتجعة جزئياً"
+        if remaining <= 0.005:
+            return "مدفوعة"
+        if paid <= 0.005:
+            return "آجلة"
+        return "مدفوعة جزئياً"
+
+    @classmethod
+    def _invoice_status_color(cls, sale: dict) -> str:
+        text = cls._invoice_status_text(sale)
+        if text.startswith("مرتجعة"):
+            return "#B45309"
+        if text == "مدفوعة":
+            return "#15803D"
+        if text == "آجلة":
+            return "#DC2626"
+        return "#0284C7"
+
