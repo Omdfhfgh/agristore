@@ -118,11 +118,11 @@ class InvoiceRenderService:
         cust_phone = inv.get("customer_phone") or "-"
         cust_address = inv.get("customer_address") or "-"
         cust_tax = inv.get("customer_tax_number") or inv.get("tax_number") or "-"
-        subtotal = float(inv.get("subtotal") or 0.0)
-        discount = float(inv.get("discount") or 0.0)
-        total = float(inv.get("total") or (subtotal - discount))
-        paid = float(inv.get("paid_amount") or 0.0)
-        remaining = float(inv.get("remaining_amount") or (total - paid))
+        subtotal = float(inv.get("display_subtotal", inv.get("subtotal") or 0.0) or 0.0)
+        discount = float(inv.get("display_discount", inv.get("discount") or 0.0) or 0.0)
+        total = float(inv.get("display_total", inv.get("total") or (subtotal - discount)) or 0.0)
+        paid = float(inv.get("display_paid_amount", inv.get("paid_amount") or 0.0) or 0.0)
+        remaining = float(inv.get("display_remaining_amount", inv.get("remaining_amount", total - paid)) or 0.0)
 
         pay_type = inv.get("payment_type") or "نقدي"
 
@@ -174,14 +174,18 @@ class InvoiceRenderService:
         for idx, item in enumerate(lines, start=1):
             name = item.get("product_name") or item.get("name") or "-"
             unit = item.get("unit_name") or "عبوة"
-            qty = float(item.get("quantity") or 0.0)
+            sold_qty = float(item.get("quantity") or 0.0)
             price = float(item.get("unit_price") or 0.0)
-            line_tot = float(item.get("total_price") or (qty * price))
+            qty = float(item.get("display_quantity", sold_qty) or 0.0)
+            line_tot = float(item.get("display_total_price", item.get("total_price") or (qty * price)) or 0.0)
             line_disc = float(item.get("discount") or 0.0)
 
             ret_q = float(item.get("returned_quantity") or 0.0)
             if ret_q > 0:
-                qty_str = f"{format_number(qty)} <span style='color:#d97706; font-size:8pt;'>(مرتجع: {format_number(ret_q)})</span>"
+                qty_str = (
+                    f"{format_number(qty)} <span style='color:#d97706; font-size:8pt;'>"
+                    f"(من {format_number(sold_qty)}، مرتجع {format_number(ret_q)})</span>"
+                )
             else:
                 qty_str = format_number(qty)
 
@@ -681,3 +685,4 @@ class InvoiceRenderService:
     def _fallback_template(self) -> str:
         return """<!DOCTYPE html><html dir="rtl" lang="ar"><head><meta charset="utf-8"><style>{{ css_content }}</style></head>
         <body><div class="invoice-container"><h1>{{ invoice_title }}</h1><p>{{ invoice_number }}</p><div>{{ rows_html }}</div></div></body></html>"""
+

@@ -367,6 +367,7 @@ class MainWindow(QMainWindow):
         self.sales_view.start_new_invoice(preselect_product_id=preselect_product_id)
 
     def _on_contacts_changed(self):
+        self.refresh_sidebar_stats()
         if hasattr(self, "sales_view"):
             self.sales_view.refresh_data()
         if hasattr(self, "purchases_view"):
@@ -467,3 +468,4 @@ class MainWindow(QMainWindow):
             self.sidebar.update_stats(stats)
         except Exception:
             pass
+

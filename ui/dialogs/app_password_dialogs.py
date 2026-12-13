@@ -9,12 +9,32 @@ Implements the 4 modal workflows shown in the design specification:
 import sys
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit,
-    QPushButton, QFrame, QMessageBox, QWidget
+    QPushButton, QFrame, QMessageBox, QApplication, QWidget
 )
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QIcon, QAction
 from utils.icon_loader import get_app_icon, get_pixmap
 from services.app_auth_service import AppAuthService
+
+
+def _apply_responsive_dialog_size(dialog, width, height=0, min_width=320, min_height=0):
+    """Keep a dialog usable on small screens.
+
+    Width is always clamped to the available screen area. A height of 0 keeps
+    these compact dialogs on their natural height, so only the width is fixed.
+    """
+    screen = dialog.screen() or QApplication.primaryScreen()
+    if screen is None:
+        dialog.setFixedWidth(width)
+        return
+    available = screen.availableGeometry()
+    target_width = max(320, min(width, available.width() - 32))
+    if height <= 0:
+        dialog.setFixedWidth(target_width)
+        return
+    target_height = max(260, min(height, available.height() - 48))
+    dialog.setMinimumSize(min(min_width, target_width), min(min_height, target_height))
+    dialog.resize(target_width, target_height)
 
 
 class PasswordField(QLineEdit):
@@ -69,7 +89,7 @@ class StartupLoginDialog(QDialog):
         self.setWindowTitle("كلمة سر البرنامج — المخزن")
         self.setWindowIcon(get_app_icon(32))
         self.setLayoutDirection(Qt.RightToLeft)
-        self.setFixedWidth(440)
+        _apply_responsive_dialog_size(self, 440)
         self.setWindowFlags(Qt.Dialog | Qt.WindowTitleHint | Qt.CustomizeWindowHint | Qt.WindowCloseButtonHint)
         self.setStyleSheet("background-color: #f8fafc;")
 
@@ -196,7 +216,7 @@ class SetAppPasswordDialog(QDialog):
         self.setWindowTitle("إضافة كلمة سر جديدة")
         self.setWindowIcon(get_app_icon(32))
         self.setLayoutDirection(Qt.RightToLeft)
-        self.setFixedWidth(420)
+        _apply_responsive_dialog_size(self, 420)
         self.setStyleSheet("background-color: #f8fafc;")
 
         self._build_ui()
@@ -294,7 +314,7 @@ class ChangeAppPasswordDialog(QDialog):
         self.setWindowTitle("تغيير كلمة سر البرنامج")
         self.setWindowIcon(get_app_icon(32))
         self.setLayoutDirection(Qt.RightToLeft)
-        self.setFixedWidth(420)
+        _apply_responsive_dialog_size(self, 420)
         self.setStyleSheet("background-color: #f8fafc;")
 
         self._build_ui()
@@ -394,7 +414,7 @@ class RemoveAppPasswordDialog(QDialog):
         self.setWindowTitle("حذف كلمة سر البرنامج")
         self.setWindowIcon(get_app_icon(32))
         self.setLayoutDirection(Qt.RightToLeft)
-        self.setFixedWidth(420)
+        _apply_responsive_dialog_size(self, 420)
         self.setStyleSheet("background-color: #f8fafc;")
 
         self._build_ui()
@@ -472,3 +492,4 @@ class RemoveAppPasswordDialog(QDialog):
             QMessageBox.critical(self, "خطأ", msg)
             self.inp_curr.selectAll()
             self.inp_curr.setFocus()
+

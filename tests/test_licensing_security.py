@@ -272,7 +272,7 @@ class AgriStoreLicensingSecurityTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmpdir:
             missing_lic_path = os.path.join(tmpdir, "nonexistent_license.lic")
-            test_verifier = LicenseVerifier(license_file_path=missing_lic_path)
+            test_verifier = LicenseVerifier(license_file_path=missing_lic_path, public_key_pem=self.test_pub_pem)
 
             # 1. Canceled activation must return None and never open MainWindow
             with patch.object(ActivationDialog, "exec", return_value=QDialog.Rejected):
@@ -289,11 +289,17 @@ class AgriStoreLicensingSecurityTests(unittest.TestCase):
             dev_win.inp_hwid.setText(local_hwid)
 
             issued_file = os.path.join(tmpdir, "issued_for_customer.lic")
-            with patch.object(QMessageBox, "information", return_value=QMessageBox.Ok):
-                gen_ok = dev_win.on_generate_license()
-                self.assertTrue(gen_ok)
-                save_ok = dev_win.on_save_license_file(target_path=issued_file)
-                self.assertTrue(save_ok)
+            from developer_license_tool import dev_tool_gui
+            real_create_license = dev_tool_gui.create_signed_license
+            def create_ephemeral_license(*args, **kwargs):
+                kwargs["private_key"] = self.test_priv_key
+                return real_create_license(*args, **kwargs)
+            with patch.object(dev_tool_gui, "create_signed_license", side_effect=create_ephemeral_license):
+                with patch.object(QMessageBox, "information", return_value=QMessageBox.Ok):
+                    gen_ok = dev_win.on_generate_license()
+                    self.assertTrue(gen_ok)
+                    save_ok = dev_win.on_save_license_file(target_path=issued_file)
+                    self.assertTrue(save_ok)
             dev_win.close()
 
             self.assertTrue(os.path.exists(issued_file))
@@ -318,3 +324,4 @@ class AgriStoreLicensingSecurityTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+

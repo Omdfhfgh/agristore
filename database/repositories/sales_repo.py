@@ -335,7 +335,11 @@ class SalesRepository:
                 (SELECT COUNT(*) FROM sales_invoice_lines WHERE invoice_id = s.id) AS item_count,
                 (SELECT COALESCE(SUM(total_cost), 0) FROM sales_invoice_lines WHERE invoice_id = s.id) AS total_cost,
                 (SELECT COALESCE(SUM(total_refund), 0) FROM sales_returns WHERE invoice_id = s.id) AS returned_total,
-                (SELECT COALESCE(SUM(quantity), 0) FROM sales_returns WHERE invoice_id = s.id) AS returned_qty
+                (SELECT COALESCE(SUM(quantity), 0) FROM sales_returns WHERE invoice_id = s.id) AS returned_qty,
+                (SELECT COALESCE(SUM(sr.quantity * COALESCE(l.unit_price, sr.unit_price)), 0)
+                 FROM sales_returns sr
+                 LEFT JOIN sales_invoice_lines l ON l.id = sr.invoice_line_id
+                 WHERE sr.invoice_id = s.id) AS returned_subtotal
             FROM sales_invoices s
             LEFT JOIN customers c ON s.customer_id = c.id
             WHERE 1=1
@@ -362,6 +366,16 @@ class SalesRepository:
                 d = dict(r)
                 d["display_time"] = self.extract_invoice_time(d)
                 d["discount_display"] = self.format_discount_display(d)
+                original_subtotal = float(d.get("subtotal") or 0.0)
+                original_discount = float(d.get("discount") or 0.0)
+                d["display_subtotal"] = round(max(0.0, original_subtotal - float(d.get("returned_subtotal") or 0.0)), 2)
+                d["display_discount"] = round(
+                    original_discount * d["display_subtotal"] / original_subtotal, 2
+                ) if original_subtotal > 0 else 0.0
+                d["display_total"] = round(max(0.0, float(d.get("total") or 0.0) - float(d.get("returned_total") or 0.0)), 2)
+                d["display_remaining_amount"] = round(
+                    d["display_total"] - float(d.get("paid_amount") or 0.0), 2
+                )
                 rows.append(d)
             return rows
 
@@ -443,6 +457,33 @@ class SalesRepository:
             returns = [dict(r) for r in cursor.fetchall()]
             result["returns"] = returns
             result["returned_total"] = sum(float(r.get("total_refund") or 0.0) for r in returns)
+
+            # Keep the stored invoice values immutable for accounting history.  Expose
+            # return-adjusted values separately for invoice views and reprints.
+            returned_subtotal = 0.0
+            for line in lines:
+                sold_q = float(line.get("quantity") or 0.0)
+                returned_q = min(sold_q, max(0.0, float(line.get("returned_quantity") or 0.0)))
+                unit_price = float(line.get("unit_price") or 0.0)
+                line["display_quantity"] = max(0.0, sold_q - returned_q)
+                line["display_total_price"] = round(line["display_quantity"] * unit_price, 2)
+                returned_subtotal += returned_q * unit_price
+
+            original_subtotal = float(result.get("subtotal") or 0.0)
+            original_discount = float(result.get("discount") or 0.0)
+            original_total = float(result.get("total") or 0.0)
+            result["display_subtotal"] = round(max(0.0, original_subtotal - returned_subtotal), 2)
+            if original_subtotal > 0:
+                result["display_discount"] = round(
+                    original_discount * result["display_subtotal"] / original_subtotal, 2
+                )
+            else:
+                result["display_discount"] = 0.0
+            result["display_total"] = round(max(0.0, original_total - result["returned_total"]), 2)
+            result["display_paid_amount"] = float(result.get("paid_amount") or 0.0)
+            result["display_remaining_amount"] = round(
+                result["display_total"] - result["display_paid_amount"], 2
+            )
             return result
 
     def get_invoice_returnable_lines(self, invoice_id):
@@ -917,6 +958,7 @@ class SalesRepository:
             cursor = conn.cursor()
             cursor.execute(query, params)
             return [dict(r) for r in cursor.fetchall()]
+
 
 
 

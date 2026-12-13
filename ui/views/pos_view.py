@@ -14,7 +14,8 @@ from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QFrame, QLabel, QPushButton,
     QLineEdit, QComboBox, QDoubleSpinBox, QDateEdit, QTableWidget,
     QTableWidgetItem, QHeaderView, QAbstractItemView, QMessageBox,
-    QStackedWidget, QDialog, QGroupBox, QTextBrowser, QSplitter, QFileDialog
+    QStackedWidget, QDialog, QGroupBox, QTextBrowser, QSplitter, QFileDialog,
+    QApplication
 )
 from PySide6.QtCore import Qt, QDate, Signal, QTimer, QMarginsF
 from PySide6.QtGui import QFont, QColor, QBrush, QTextDocument, QPageSize, QPageLayout
@@ -57,8 +58,16 @@ class SalesReturnDialog(QDialog):
         self.setWindowTitle("تسجيل مرتجع مبيعات")
         self.setLayoutDirection(Qt.RightToLeft)
         self.setModal(True)
-        self.setMinimumSize(640, 460)
-        self.resize(700, 500)
+        screen = self.screen() or QApplication.primaryScreen()
+        if screen:
+            available = screen.availableGeometry()
+            width = min(860, max(640, available.width() - 48))
+            height = min(660, max(460, available.height() - 64))
+            self.setMinimumSize(min(760, width), min(560, height))
+            self.resize(width, height)
+        else:
+            self.setMinimumSize(760, 560)
+            self.resize(820, 620)
 
         self._build_ui()
         self._load_invoices(preselect_invoice_id)
@@ -190,7 +199,7 @@ class SalesReturnDialog(QDialog):
         for idx, inv in enumerate(invoices):
             cust_name = inv.get("display_customer_name") or inv.get("customer_name") or "عميل نقدي"
             self.cmb_invoice.addItem(
-                f"{inv['invoice_number']} | {inv['date']} | {cust_name} (الصافي: {float(inv['total']):,.2f})",
+                f"{inv['invoice_number']} | {inv['date']} | {cust_name} (الصافي بعد المرتجعات: {float(inv.get('display_total', inv['total'])):,.2f})",
                 inv["id"]
             )
             if preselect_invoice_id is not None and inv["id"] == preselect_invoice_id:
@@ -321,8 +330,16 @@ class SalesInvoiceViewDialog(QDialog):
         self.setWindowTitle(f"عرض فاتورة مبيعات رقم {inv_no}")
         self.setLayoutDirection(Qt.RightToLeft)
         self.setModal(True)
-        self.setMinimumSize(780, 560)
-        self.resize(860, 620)
+        screen = self.screen() or QApplication.primaryScreen()
+        if screen:
+            available = screen.availableGeometry()
+            width = max(320, min(1200, available.width() - 32))
+            height = max(260, min(850, available.height() - 48))
+            self.setMinimumSize(min(900, width), min(620, height))
+            self.resize(width, height)
+        else:
+            self.setMinimumSize(900, 620)
+            self.resize(1120, 780)
 
         self._build_ui()
         self.btn_print = self.btn_print_invoice
@@ -390,7 +407,7 @@ class SalesInvoiceViewDialog(QDialog):
             ("كود الصنف", "interactive", 90, 100),
             ("اسم الصنف", "stretch", 180, 200),
             ("التشغيلة (Lot)", "interactive", 120, 130),
-            ("الكمية المباعة", "interactive", 100, 110),
+            ("الكمية بعد المرتجع", "interactive", 130, 145),
             ("سعر الوحدة", "interactive", 95, 100),
             ("الإجمالي", "interactive", 100, 110),
         ], default_row_height=24)
@@ -423,7 +440,7 @@ class SalesInvoiceViewDialog(QDialog):
         # Financial Totals Bar
         totals_frame = QFrame(self)
         totals_frame.setStyleSheet("QFrame { background-color: #f1f5f9; border: 1px solid #D9E3EF; border-radius: 4px; }")
-        t_lay = QHBoxLayout(totals_frame)
+        t_lay = QGridLayout(totals_frame)
         t_lay.setContentsMargins(10, 6, 10, 6)
         t_lay.setSpacing(12)
 
@@ -436,14 +453,14 @@ class SalesInvoiceViewDialog(QDialog):
 
         for w in (self.lbl_subtotal, self.lbl_discount, self.lbl_total, self.lbl_paid, self.lbl_remaining, self.lbl_returns):
             w.setStyleSheet("font-weight: bold; color: #0f172a; border: none;")
+            w.setWordWrap(True)
+            w.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
 
-        t_lay.addWidget(self.lbl_subtotal)
-        t_lay.addWidget(self.lbl_discount)
-        t_lay.addWidget(self.lbl_total)
-        t_lay.addWidget(self.lbl_paid)
-        t_lay.addWidget(self.lbl_remaining)
-        t_lay.addWidget(self.lbl_returns)
-        t_lay.addStretch(1)
+        for idx, widget in enumerate((self.lbl_subtotal, self.lbl_discount, self.lbl_total,
+                                      self.lbl_paid, self.lbl_remaining, self.lbl_returns)):
+            t_lay.addWidget(widget, idx // 3, idx % 3)
+        for col in range(3):
+            t_lay.setColumnStretch(col, 1)
         layout.addWidget(totals_frame)
 
         # Footer Buttons ('طباعة الفاتورة', 'معاينة الطباعة', 'تسجيل مرتجع', 'إغلاق')
@@ -519,17 +536,30 @@ class SalesInvoiceViewDialog(QDialog):
             self.tbl_lines.setItem(idx, 3, QTableWidgetItem(str(l.get("batches_summary") or l.get("batch_number") or "-")))
             sold_q = float(l.get("quantity") or 0.0)
             ret_q = float(l.get("returned_quantity") or 0.0)
-            q_txt = format_number(sold_q) if ret_q <= 0 else f"{format_number(sold_q)} (مرتجع: {format_number(ret_q)})"
+            display_q = float(l.get("display_quantity", max(0.0, sold_q - ret_q)) or 0.0)
+            q_txt = format_number(display_q) if ret_q <= 0 else (
+                f"{format_number(display_q)} (من {format_number(sold_q)}، مرتجع {format_number(ret_q)})"
+            )
             self.tbl_lines.setItem(idx, 4, QTableWidgetItem(q_txt))
             self.tbl_lines.setItem(idx, 5, QTableWidgetItem(f"{float(l.get('unit_price') or 0.0):,.2f}"))
-            self.tbl_lines.setItem(idx, 6, QTableWidgetItem(f"{float(l.get('total_price') or 0.0):,.2f}"))
+            self.tbl_lines.setItem(idx, 6, QTableWidgetItem(
+                f"{float(l.get('display_total_price', l.get('total_price') or 0.0) or 0.0):,.2f}"
+            ))
 
         disc_disp = inv.get("discount_display") or self.sales_repo.format_discount_display(inv)
-        self.lbl_subtotal.setText(f"الإجمالي الفرعي: {float(inv.get('subtotal') or 0.0):,.2f} ج.م")
-        self.lbl_discount.setText(f"الخصم: {disc_disp}")
-        self.lbl_total.setText(f"الصافي النهائي: {float(inv.get('total') or 0.0):,.2f} ج.م")
-        self.lbl_paid.setText(f"المدفوع: {float(inv.get('paid_amount') or 0.0):,.2f} ج.م")
-        self.lbl_remaining.setText(f"المتبقي: {float(inv.get('remaining_amount') or 0.0):,.2f} ج.م")
+        subtotal = float(inv.get("display_subtotal", inv.get("subtotal") or 0.0) or 0.0)
+        discount = float(inv.get("display_discount", inv.get("discount") or 0.0) or 0.0)
+        total = float(inv.get("display_total", inv.get("total") or 0.0) or 0.0)
+        paid = float(inv.get("display_paid_amount", inv.get("paid_amount") or 0.0) or 0.0)
+        remaining = float(inv.get("display_remaining_amount", inv.get("remaining_amount") or 0.0) or 0.0)
+        self.lbl_subtotal.setText(f"إجمالي الأصناف بعد المرتجعات: {subtotal:,.2f} ج.م")
+        self.lbl_discount.setText(f"الخصم بعد المرتجعات: {discount:,.2f} ج.م" if float(inv.get("returned_total") or 0.0) > 0 else f"الخصم: {disc_disp}")
+        self.lbl_total.setText(f"الصافي بعد المرتجعات: {total:,.2f} ج.م")
+        self.lbl_paid.setText(f"المدفوع: {paid:,.2f} ج.م")
+        if remaining < -0.005:
+            self.lbl_remaining.setText(f"رصيد للعميل: {abs(remaining):,.2f} ج.م")
+        else:
+            self.lbl_remaining.setText(f"المتبقي: {max(0.0, remaining):,.2f} ج.م")
         ret_tot = float(inv.get("returned_total") or 0.0)
         self.lbl_returns.setText(f"إجمالي المرتجعات: {ret_tot:,.2f} ج.م" if ret_tot > 0 else "")
 
@@ -1236,14 +1266,20 @@ class SalesPOSView(QWidget):
             self.tbl_history.setItem(idx, 2, QTableWidgetItem(inv_time))
             self.tbl_history.setItem(idx, 3, QTableWidgetItem(inv.get("display_customer_name") or "عميل نقدي"))
             self.tbl_history.setItem(idx, 4, QTableWidgetItem(str(inv.get("item_count", 1))))
-            self.tbl_history.setItem(idx, 5, QTableWidgetItem(f"{float(inv['subtotal']):.2f}"))
+            self.tbl_history.setItem(idx, 5, QTableWidgetItem(f"{float(inv.get('display_subtotal', inv['subtotal'])):.2f}"))
             disc_txt = inv.get("discount_display") or self.sales_repo.format_discount_display(inv)
+            if float(inv.get("returned_total") or 0.0) > 0:
+                disc_txt = f"{float(inv.get('display_discount') or 0.0):.2f}"
             self.tbl_history.setItem(idx, 6, QTableWidgetItem(disc_txt))
-            self.tbl_history.setItem(idx, 7, QTableWidgetItem(f"{float(inv['total']):.2f}"))
+            self.tbl_history.setItem(idx, 7, QTableWidgetItem(f"{float(inv.get('display_total', inv['total'])):.2f}"))
             self.tbl_history.setItem(idx, 8, QTableWidgetItem(f"{float(inv['paid_amount']):.2f}"))
-            rem_item = QTableWidgetItem(f"{float(inv['remaining_amount']):.2f}")
-            if float(inv["remaining_amount"]) > 0:
+            rem = float(inv.get("display_remaining_amount", inv["remaining_amount"]))
+            rem_item = QTableWidgetItem(f"{rem:.2f}" if rem >= 0 else f"رصيد {abs(rem):.2f}")
+            if rem > 0:
                 rem_item.setForeground(QBrush(QColor("#dc2626")))
+                rem_item.setFont(QFont("Segoe UI", 9, QFont.Bold))
+            elif rem < 0:
+                rem_item.setForeground(QBrush(QColor("#15803d")))
                 rem_item.setFont(QFont("Segoe UI", 9, QFont.Bold))
             self.tbl_history.setItem(idx, 9, rem_item)
 
@@ -1764,4 +1800,5 @@ class SalesPOSView(QWidget):
             return
         inv_id = self.tbl_history.item(row, 0).data(Qt.UserRole)
         self.print_invoice_by_id(inv_id)
+
 

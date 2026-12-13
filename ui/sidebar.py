@@ -8,7 +8,7 @@ Reproduces the exact right sidebar from Screenshot 2:
    live numeric values and chevrons on the LEFT.
 """
 from PySide6.QtWidgets import (
-    QFrame, QVBoxLayout, QHBoxLayout, QLabel, QWidget, QBoxLayout
+    QFrame, QVBoxLayout, QHBoxLayout, QLabel, QWidget, QBoxLayout, QScrollArea
 )
 from PySide6.QtCore import Qt, Signal
 from utils.icon_loader import get_pixmap, format_number
@@ -272,11 +272,27 @@ class RightSidebar(QWidget):
         ]
 
         self.buttons = {}
+        nav_items_container = QWidget()
+        nav_items_container.setStyleSheet("background: transparent;")
+        nav_items_layout = QVBoxLayout(nav_items_container)
+        nav_items_layout.setContentsMargins(0, 0, 0, 0)
+        nav_items_layout.setSpacing(2)
+
         for text, icon_name, key in nav_items:
-            item = SidebarNavItem(text, icon_name, key, self.nav_card)
+            item = SidebarNavItem(text, icon_name, key, nav_items_container)
             item.clicked.connect(lambda k=key: self._on_nav_clicked(k))
-            nav_card_layout.addWidget(item)
+            nav_items_layout.addWidget(item)
             self.buttons[key] = item
+        nav_items_layout.addStretch(1)
+
+        self.nav_scroll = QScrollArea(self.nav_card)
+        self.nav_scroll.setWidgetResizable(True)
+        self.nav_scroll.setFrameShape(QFrame.NoFrame)
+        self.nav_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.nav_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        self.nav_scroll.setStyleSheet("background: transparent; border: none;")
+        self.nav_scroll.setWidget(nav_items_container)
+        nav_card_layout.addWidget(self.nav_scroll, 1)
 
         root_layout.addWidget(self.nav_card, 1)
 
@@ -404,3 +420,4 @@ class RightSidebar(QWidget):
         self.row_val.set_value(val_str)
         self.row_customers.set_value(format_number(cust_cnt))
         self.row_suppliers.set_value(format_number(supp_cnt))
+

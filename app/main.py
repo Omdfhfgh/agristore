@@ -5,6 +5,7 @@ Main Customer Application Entry Point for AgriStore
 3. Exits cleanly without exposing protected screens or altering business data if activation is canceled.
 4. Initializes the local SQLite database and launches MainWindow maximized after activation succeeds.
 """
+from __future__ import annotations
 import os
 import sys
 from PySide6.QtWidgets import QApplication, QMessageBox
@@ -107,3 +108,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+

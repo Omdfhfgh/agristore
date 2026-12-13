@@ -378,10 +378,10 @@ class ProductRepository:
         """
         query = """
             SELECT 
-                COUNT(p.id) AS total_products,
-                SUM(CASE WHEN COALESCE(stock.qty, 0) <= p.min_stock AND COALESCE(stock.qty, 0) > 0 THEN 1 ELSE 0 END) AS low_stock_count,
-                SUM(CASE WHEN COALESCE(stock.qty, 0) <= 0 THEN 1 ELSE 0 END) AS out_of_stock_count,
-                COALESCE(SUM(COALESCE(stock.val, 0)), 0) AS total_inventory_value
+                SUM(CASE WHEN COALESCE(p.is_active, 1) = 1 THEN 1 ELSE 0 END) AS total_products,
+                SUM(CASE WHEN COALESCE(p.is_active, 1) = 1 AND COALESCE(stock.qty, 0) <= p.min_stock AND COALESCE(stock.qty, 0) > 0 THEN 1 ELSE 0 END) AS low_stock_count,
+                SUM(CASE WHEN COALESCE(p.is_active, 1) = 1 AND COALESCE(stock.qty, 0) <= 0 THEN 1 ELSE 0 END) AS out_of_stock_count,
+                COALESCE(SUM(CASE WHEN COALESCE(p.is_active, 1) = 1 THEN COALESCE(stock.val, 0) ELSE 0 END), 0) AS total_inventory_value
             FROM products p
             LEFT JOIN (
                 SELECT product_id,
@@ -396,10 +396,10 @@ class ProductRepository:
             cursor.execute(query)
             row = cursor.fetchone()
 
-            cursor.execute("SELECT COUNT(*) FROM customers")
+            cursor.execute("SELECT COUNT(*) FROM customers WHERE COALESCE(is_active, 1) = 1")
             cust_cnt = cursor.fetchone()[0]
 
-            cursor.execute("SELECT COUNT(*) FROM suppliers")
+            cursor.execute("SELECT COUNT(*) FROM suppliers WHERE COALESCE(is_active, 1) = 1")
             supp_cnt = cursor.fetchone()[0]
 
             return {
@@ -630,5 +630,6 @@ class ProductRepository:
             cursor = conn.cursor()
             cursor.execute("UPDATE units SET is_active = 0 WHERE id = ?", (unit_id,))
             return cursor.rowcount > 0
+
 
 
