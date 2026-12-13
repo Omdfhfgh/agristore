@@ -73,7 +73,9 @@ def main():
 
     app = QApplication.instance() or QApplication(sys.argv)
     app.setApplicationName("AlMakhzan")
-    app.setApplicationDisplayName("المتجر — لإدارة المبيعات والمخزون")
+    # No setApplicationDisplayName: on Windows Qt appends it to every window title,
+    # which made the title bar read "…الدائمة - المتجر — لإدارة المبيعات والمخزون".
+    # Each window carries its own Arabic title instead.
     app.setWindowIcon(get_app_icon())
 
     try:
