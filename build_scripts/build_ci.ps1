@@ -97,6 +97,40 @@ while ((Get-Date) -lt $deadline) {
 }
 if ($title) {
     Write-Host "  activation window opened with title: '$title'"
+    # Capture the real window, title bar included, as evidence that the icon shows
+    # on the running app and not only on the exe. Best effort: a headless runner
+    # may refuse to render it, and that must not fail the build.
+    try {
+        Add-Type -AssemblyName System.Drawing
+        if (-not ("WinShot" -as [type])) {
+            Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+public class WinShot {
+  [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hwnd, IntPtr hdcBlt, uint nFlags);
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
+}
+"@
+        }
+        $proc.Refresh()
+        $hwnd = $proc.MainWindowHandle
+        $rect = New-Object WinShot+RECT
+        [void][WinShot]::GetWindowRect($hwnd, [ref]$rect)
+        $w = [Math]::Max(1, $rect.Right - $rect.Left)
+        $h = [Math]::Max(1, $rect.Bottom - $rect.Top)
+        $bmp = New-Object System.Drawing.Bitmap($w, $h)
+        $gfx = [System.Drawing.Graphics]::FromImage($bmp)
+        $hdc = $gfx.GetHdc()
+        $printed = [WinShot]::PrintWindow($hwnd, $hdc, 2)
+        $gfx.ReleaseHdc($hdc)
+        $gfx.Dispose()
+        $bmp.Save("window-icon-check.png", [System.Drawing.Imaging.ImageFormat]::Png)
+        $bmp.Dispose()
+        Write-Host "  window capture written (PrintWindow returned $printed, ${w}x${h})"
+    } catch {
+        Write-Warning "  window capture failed: $($_.Exception.Message)"
+    }
 } else {
     # A hosted runner has no interactive desktop, so the handle can stay 0 while
     # the app runs normally. Staying alive for the whole wait is the pass condition.
@@ -116,6 +150,10 @@ $installer = Get-ChildItem "release\*.exe" | Select-Object -First 1
 if (-not $installer) { throw "No installer was produced in release\" }
 Write-Host ("  installer: {0} ({1:N1} MB)" -f $installer.FullName, ($installer.Length / 1MB))
 
+Write-Host "=== Installing it on this runner and checking what a customer gets"
+& (Join-Path $PSScriptRoot "verify_installer.ps1")
+if ($LASTEXITCODE -ne 0) { throw "installer verification failed (exit $LASTEXITCODE)" }
+
 if ($publish -eq "true") {
     Write-Host "=== Publishing the GitHub release $tag"
     gh release view $tag --repo $repo *> $null
@@ -125,6 +163,12 @@ if ($publish -eq "true") {
     }
     gh release upload $tag $installer.FullName --repo $repo --clobber
     if ($LASTEXITCODE -ne 0) { throw "gh release upload failed" }
+    foreach ($shot in @("window-icon-check.png", "icon-desktop.png", "icon-startmenu.png", "icon-exe.png")) {
+        if (Test-Path $shot) {
+            gh release upload $tag $shot --repo $repo --clobber
+            Write-Host "  attached $shot to the release"
+        }
+    }
     Write-Host "Download: https://github.com/$repo/releases/download/$tag/$($installer.Name)"
 } else {
     Write-Host "=== Release publishing skipped (publish_release was false)"

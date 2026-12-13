@@ -92,10 +92,45 @@ def run_self_test(source_only: bool = False) -> int:
 
         os.environ.setdefault("QTWEBENGINE_CHROMIUM_FLAGS", "--no-sandbox --disable-gpu")
 
-        from PySide6.QtWidgets import QApplication
+        from PySide6.QtWidgets import QApplication, QDialog
         from PySide6.QtPdf import QPdfDocument
+        from PySide6.QtGui import QIcon
 
         app = QApplication.instance() or QApplication([sys.executable, "AgriStore"])
+
+        # Same two lines app/main.py runs before any window exists.
+        from utils.icon_loader import get_app_icon
+
+        app_icon = get_app_icon()
+        app.setWindowIcon(app_icon)
+
+        ico_path = os.path.join(ROOT_DIR, "assets", "app_icon.ico")
+        if not os.path.exists(ico_path) and getattr(sys, "frozen", False):
+            ico_path = os.path.join(getattr(sys, "_MEIPASS", ""), "assets", "app_icon.ico")
+        result["app_icon_ico"] = ico_path
+
+        window_icon = QApplication.windowIcon()
+        check("the application has a window icon", not window_icon.isNull(),
+              "size: %s" % window_icon.availableSizes())
+        if os.path.exists(ico_path):
+            from_ico = QIcon(ico_path).pixmap(32, 32).toImage()
+            from_app = window_icon.pixmap(32, 32).toImage()
+            same = (not from_ico.isNull()) and from_ico == from_app
+            check("the window icon is the .ico, pixel for pixel at 32px", same,
+                  "ico: %dx%d, app: %dx%d" % (from_ico.width(), from_ico.height(),
+                                              from_app.width(), from_app.height()))
+            sizes = sorted({(s.width(), s.height()) for s in QIcon(ico_path).availableSizes()})
+            result["ico_sizes"] = sizes
+            check("the .ico carries every Windows size", len(sizes) >= 5, str(sizes))
+        else:
+            check("the .ico is in the build", False, "not found at " + ico_path)
+
+        probe_dialog = QDialog()
+        inherited = probe_dialog.windowIcon()
+        check("dialogs inherit the icon instead of the default Qt one",
+              (not inherited.isNull()) and inherited.pixmap(32, 32).toImage() == QApplication.windowIcon().pixmap(32, 32).toImage(),
+              "dialog icon: %s" % inherited.availableSizes())
+        probe_dialog.deleteLater()
 
         from services import invoice_render_service
 
