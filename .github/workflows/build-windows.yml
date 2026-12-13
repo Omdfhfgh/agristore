@@ -1,0 +1,71 @@
+name: Build Windows installer
+
+# Start a build from Actions -> "Build Windows installer" -> Run workflow,
+# or push a tag:  git tag v1.0.0 && git push origin v1.0.0
+#
+# The installer is published at
+#   https://github.com/<owner>/agristore/releases/download/v<version>/AgriStore-Setup-<version>.exe
+#
+# All of the work lives in build_scripts/build_ci.ps1 so it can be reviewed
+# and run on a normal PC too. See docs/BUILD_WINDOWS.md.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version for the installer and the release tag, e.g. 1.0.0"
+        required: true
+        default: "1.0.0"
+      publish_release:
+        description: "Publish the installer as a GitHub release asset"
+        type: boolean
+        default: true
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-windows-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build installer
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: "utf-8"
+      QTWEBENGINE_CHROMIUM_FLAGS: "--no-sandbox --disable-gpu"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          architecture: "x64"
+          cache: "pip"
+          cache-dependency-path: "requirements.txt"
+
+      - name: Build, verify and publish
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION_INPUT: ${{ inputs.version }}
+          PUBLISH_INPUT: ${{ inputs.publish_release }}
+        run: ./build_scripts/build_ci.ps1
+
+      - name: Upload build artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: AgriStore-build-${{ github.run_number }}
+          path: |
+            release/*.exe
+            a4-preview.png
+            ${{ runner.temp }}/a4-source/self-test.json
+            ${{ runner.temp }}/a4-frozen/self-test.json
+          if-no-files-found: warn
