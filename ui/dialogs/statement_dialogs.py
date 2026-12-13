@@ -19,6 +19,8 @@ from database.repositories.purchase_repo import PurchaseRepository
 from services.invoice_render_service import InvoiceRenderService
 from ui.dialogs.invoice_viewer_dialog import InvoiceViewerDialog
 from utils.icon_loader import format_number
+from utils.date_format import fmt_date
+from utils.icon_loader import format_cell_money
 
 
 class CustomerStatementDialog(QDialog):
@@ -234,7 +236,7 @@ class CustomerStatementDialog(QDialog):
             self.tbl_invoices.setItem(row, 0, it_num)
 
             # 1. Date
-            it_date = QTableWidgetItem(str(inv.get("date", "-")))
+            it_date = QTableWidgetItem(fmt_date(inv.get("date")))
             it_date.setTextAlignment(Qt.AlignCenter)
             it_date.setFont(font_reg)
             self.tbl_invoices.setItem(row, 1, it_date)
@@ -262,14 +264,14 @@ class CustomerStatementDialog(QDialog):
 
             # 5. Paid
             paid = float(inv.get("paid_amount") or 0.0)
-            it_paid = QTableWidgetItem(format_number(paid))
+            it_paid = QTableWidgetItem(format_cell_money(paid))
             it_paid.setTextAlignment(Qt.AlignCenter)
             it_paid.setFont(font_reg)
             self.tbl_invoices.setItem(row, 5, it_paid)
 
             # 6. Remaining
             rem = float(inv.get("remaining_amount") or 0.0)
-            it_rem = QTableWidgetItem(format_number(rem))
+            it_rem = QTableWidgetItem(format_cell_money(rem))
             it_rem.setTextAlignment(Qt.AlignCenter)
             it_rem.setFont(font_bold)
             if rem > 0:
@@ -323,7 +325,7 @@ class CustomerStatementDialog(QDialog):
             self.tbl_ledger.setItem(row, 0, it_idx)
 
             # 1. Date & Time
-            it_dt = QTableWidgetItem(str(e.get("date", "-")))
+            it_dt = QTableWidgetItem(fmt_date(e.get("date")))
             it_dt.setTextAlignment(Qt.AlignCenter)
             it_dt.setFont(font_reg)
             self.tbl_ledger.setItem(row, 1, it_dt)
@@ -428,7 +430,7 @@ class CustomerStatementDialog(QDialog):
             c_phone = self.customer.get("phone") or "لا يوجد"
             c_bal = float(self.customer.get("balance") or 0.0)
 
-            date_range_str = f"من {self.last_start_date} إلى {self.last_end_date}" if self.last_start_date else "كافة الحركات التاريخية المسجلة"
+            date_range_str = f"من {fmt_date(self.last_start_date)} إلى {fmt_date(self.last_end_date)}" if self.last_start_date else "كافة الحركات التاريخية المسجلة"
 
             html_content = self.render_service.render_account_statement(
                 title="كشف حساب عميل",
@@ -664,7 +666,7 @@ class SupplierStatementDialog(QDialog):
             self.tbl_purchases.setItem(row, 0, it_num)
 
             # 1. Date
-            it_date = QTableWidgetItem(str(pur.get("date", "-")))
+            it_date = QTableWidgetItem(fmt_date(pur.get("date")))
             it_date.setTextAlignment(Qt.AlignCenter)
             it_date.setFont(font_reg)
             self.tbl_purchases.setItem(row, 1, it_date)
@@ -744,7 +746,7 @@ class SupplierStatementDialog(QDialog):
             self.tbl_ledger.setItem(row, 0, it_idx)
 
             # 1. Date & Time
-            it_dt = QTableWidgetItem(str(e.get("date", "-")))
+            it_dt = QTableWidgetItem(fmt_date(e.get("date")))
             it_dt.setTextAlignment(Qt.AlignCenter)
             it_dt.setFont(font_reg)
             self.tbl_ledger.setItem(row, 1, it_dt)
@@ -871,3 +873,4 @@ class SupplierStatementDialog(QDialog):
             dlg.exec()
         except Exception as e:
             QMessageBox.critical(self, "خطأ", f"حدث خطأ أثناء إعداد كشف الحساب:\n{str(e)}")
+

@@ -584,7 +584,7 @@ class ProductDialog(QDialog):
             self.inp_batch_no = QLineEdit(f"LOT-{date.today().year}-001")
             self.dt_expiry = QDateEdit()
             self.dt_expiry.setCalendarPopup(True)
-            self.dt_expiry.setDisplayFormat("yyyy-MM-dd")
+            self.dt_expiry.setDisplayFormat("dd/MM/yyyy")
             self.dt_expiry.setDate(QDate.currentDate().addDays(self.db.get_default_expiry_days()))
 
             b_layout.addWidget(QLabel("الكمية المتاحة:"))
@@ -885,4 +885,5 @@ class ProductDialog(QDialog):
         finally:
             self._is_saving = False
             self.btn_save.setEnabled(True)
+
 

@@ -16,7 +16,8 @@ from database.repositories.movement_repo import MovementRepository, MOVEMENT_TYP
 from database.db_manager import DatabaseManager
 from utils.arabic_search import matches_arabic_query, sort_products_alphabetically
 from utils.icon_loader import format_number
-from utils.table_utils import configure_table_columns
+from utils.table_utils import configure_table_columns, apply_readable_table_style
+from utils.date_format import fmt_date, fmt_datetime
 
 
 class InventoryBatchesView(QWidget):
@@ -142,7 +143,7 @@ class InventoryBatchesView(QWidget):
             self.table.setItem(i, 2, QTableWidgetItem(r.get("product_name", "")))
             self.table.setItem(i, 3, QTableWidgetItem(r.get("category_name") or "-"))
             self.table.setItem(i, 4, QTableWidgetItem(r.get("batch_number", "")))
-            self.table.setItem(i, 5, QTableWidgetItem(r.get("expiry_date") or "-"))
+            self.table.setItem(i, 5, QTableWidgetItem(fmt_date(r.get("expiry_date"))))
 
             days_left = r.get("days_left")
             if days_left is None and "days_expired" in r:
@@ -226,6 +227,7 @@ class LowStockView(QWidget):
             ("الحد الأدنى", "interactive", 95, 100),
             ("الحالة", "interactive", 100, 110),
         ], default_row_height=24)
+        apply_readable_table_style(self.table)
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         layout.addWidget(self.table, 1)
@@ -244,7 +246,7 @@ class LowStockView(QWidget):
             self.table.setItem(idx, 4, QTableWidgetItem(p.get("brand_name") or "-"))
             q_item = QTableWidgetItem(format_number(qty))
             q_item.setForeground(QBrush(QColor("#dc2626")))
-            q_item.setFont(QFont("Segoe UI", 9, QFont.Bold))
+            q_item.setFont(QFont("Segoe UI", 10.5, QFont.Bold))
             self.table.setItem(idx, 5, q_item)
             self.table.setItem(idx, 6, QTableWidgetItem(format_number(min_s)))
             st_item = QTableWidgetItem("نفذ المخزون" if qty <= 0 else "قريب من النفاذ")
@@ -344,7 +346,7 @@ class MovementsView(QWidget):
             it_id.setTextAlignment(Qt.AlignCenter)
             self.table.setItem(idx, 0, it_id)
 
-            it_date = QTableWidgetItem(str(m.get("created_at", "")))
+            it_date = QTableWidgetItem(fmt_datetime(m.get("created_at"), ""))
             it_date.setTextAlignment(Qt.AlignCenter)
             self.table.setItem(idx, 1, it_date)
 
@@ -405,4 +407,5 @@ class MovementsView(QWidget):
             self.data_changed.emit()
         except Exception:
             pass
+
 

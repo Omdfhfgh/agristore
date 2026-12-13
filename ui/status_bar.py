@@ -94,10 +94,11 @@ class AppStatusBar(QFrame):
 
     def _update_datetime(self):
         now = datetime.now()
-        self.lbl_date.setText(f"📅 التاريخ: {now.strftime('%Y/%m/%d')}")
+        self.lbl_date.setText(f"📅 التاريخ: {now.strftime('%d/%m/%Y')}")
         hour_12 = now.strftime("%I:%M")
         self.lbl_time.setText(f"🕒 الوقت: {hour_12}")
 
     def set_license_status(self, text: str, is_valid: bool = True):
         # Can update user/institution text or title
         pass
+

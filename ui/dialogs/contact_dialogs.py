@@ -580,7 +580,7 @@ class ExpenseDialog(QDialog):
 
         self.dt_date = QDateEdit()
         self.dt_date.setCalendarPopup(True)
-        self.dt_date.setDisplayFormat("yyyy-MM-dd")
+        self.dt_date.setDisplayFormat("dd/MM/yyyy")
         self.dt_date.setDate(QDate.currentDate())
 
         self.cmb_payment_method = QComboBox()
@@ -811,4 +811,5 @@ class ExpenseDialog(QDialog):
         finally:
             self._is_saving = False
             self.btn_save.setEnabled(True)
+
 

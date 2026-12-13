@@ -24,6 +24,7 @@ from ui.dialogs.product_dialog import ProductDialog
 from utils.arabic_search import matches_arabic_query, sort_products_alphabetically
 from utils.icon_loader import format_number
 from utils.table_utils import configure_table_columns
+from utils.date_format import fmt_date
 
 
 class PurchaseProductSelectorDialog(QDialog):
@@ -244,7 +245,7 @@ class PurchasesView(QWidget):
 
         self.dt_expiry = QDateEdit()
         self.dt_expiry.setCalendarPopup(True)
-        self.dt_expiry.setDisplayFormat("yyyy-MM-dd")
+        self.dt_expiry.setDisplayFormat("dd/MM/yyyy")
         self.dt_expiry.setDate(QDate.currentDate().addDays(self.db.get_default_expiry_days()))
 
         self.spn_qty = QDoubleSpinBox()
@@ -422,7 +423,7 @@ class PurchasesView(QWidget):
         self.tbl_history.setRowCount(len(purchases))
         for idx, pur in enumerate(purchases):
             self.tbl_history.setItem(idx, 0, QTableWidgetItem(pur["invoice_number"]))
-            self.tbl_history.setItem(idx, 1, QTableWidgetItem(pur["date"]))
+            self.tbl_history.setItem(idx, 1, QTableWidgetItem(fmt_date(pur["date"])))
             self.tbl_history.setItem(idx, 2, QTableWidgetItem(pur.get("supplier_name") or "-"))
             self.tbl_history.setItem(idx, 3, QTableWidgetItem(str(pur.get("item_count", 0))))
             self.tbl_history.setItem(idx, 4, QTableWidgetItem(f"{float(pur['total']):.2f}"))
@@ -531,25 +532,46 @@ class PurchasesView(QWidget):
         
         # If test or programmatic code set inp_batch explicitly, consume it; otherwise auto-generate unique batch
         explicit_batch = self.inp_batch.text().strip() if hasattr(self, "inp_batch") else ""
-        if explicit_batch:
-            batch_no = explicit_batch
-            self.inp_batch.clear()
-        else:
-            batch_no = self.generate_batch_number(p["id"], exp_date)
 
-        self.cart_lines.append({
-            "product_id": p["id"],
-            "product_name": p["name"],
-            "unit_name": p.get("unit_name") or "عبوة",
-            "batch_number": batch_no,
-            "expiry_date": exp_date,
-            "quantity": qty,
-            "unit_cost": cost,
-            "total_cost": round(qty * cost, 2),
-        })
+        # Same product AND same expiry date = the same lot: merge into the existing row
+        # (mirrors the sales cart). A different expiry date stays a separate lot row.
+        merged_row = None
+        for idx, line in enumerate(self.cart_lines):
+            if line.get("product_id") == p["id"] and (line.get("expiry_date") or None) == (exp_date or None):
+                merged_row = idx
+                old_qty = float(line.get("quantity") or 0.0)
+                old_cost = float(line.get("unit_cost") or 0.0)
+                new_qty = old_qty + qty
+                # The row total stays exactly what was entered for both entries;
+                # the unit cost becomes the weighted average of the merged lot.
+                new_total = round(old_qty * old_cost + qty * cost, 2)
+                line["quantity"] = new_qty
+                line["unit_cost"] = round(new_total / new_qty, 4) if new_qty > 0 else cost
+                line["total_cost"] = new_total
+                break
+
+        if merged_row is None:
+            if explicit_batch:
+                batch_no = explicit_batch
+                self.inp_batch.clear()
+            else:
+                batch_no = self.generate_batch_number(p["id"], exp_date)
+            self.cart_lines.append({
+                "product_id": p["id"],
+                "product_name": p["name"],
+                "unit_name": p.get("unit_name") or "عبوة",
+                "batch_number": batch_no,
+                "expiry_date": exp_date,
+                "quantity": qty,
+                "unit_cost": cost,
+                "total_cost": round(qty * cost, 2),
+            })
+        elif explicit_batch:
+            self.inp_batch.clear()
+
         self._refresh_lines()
         if self.tbl_lines.rowCount() > 0:
-            self.tbl_lines.selectRow(self.tbl_lines.rowCount() - 1)
+            self.tbl_lines.selectRow(merged_row if merged_row is not None else self.tbl_lines.rowCount() - 1)
 
     def remove_line_at(self, row_index: int) -> bool:
         """Removes a single line from the current purchase draft by index and updates totals."""
@@ -580,7 +602,7 @@ class PurchasesView(QWidget):
             self.tbl_lines.setItem(idx, 0, QTableWidgetItem(str(idx + 1)))
             self.tbl_lines.setItem(idx, 1, QTableWidgetItem(l["product_name"]))
             self.tbl_lines.setItem(idx, 2, QTableWidgetItem(l["batch_number"]))
-            self.tbl_lines.setItem(idx, 3, QTableWidgetItem(l.get("expiry_date") or "بدون صلاحية"))
+            self.tbl_lines.setItem(idx, 3, QTableWidgetItem(fmt_date(l.get("expiry_date"), "بدون صلاحية")))
             self.tbl_lines.setItem(idx, 4, QTableWidgetItem(format_number(l["quantity"])))
             self.tbl_lines.setItem(idx, 5, QTableWidgetItem(f"{l['unit_cost']:.2f}"))
             self.tbl_lines.setItem(idx, 6, QTableWidgetItem(f"{l['total_cost']:.2f}"))
@@ -628,4 +650,5 @@ class PurchasesView(QWidget):
             QMessageBox.information(self, "تم التوريد", f"تم حفظ فاتورة التوريد رقم {pur_no} وإضافة التشغيلات للمخزن بنجاح!")
         except Exception as e:
             QMessageBox.critical(self, "خطأ", str(e))
+
 

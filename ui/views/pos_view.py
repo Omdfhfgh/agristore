@@ -28,6 +28,8 @@ from ui.dialogs.contact_dialogs import CustomerDialog
 from utils.arabic_search import matches_arabic_query, sort_products_alphabetically
 from utils.icon_loader import format_currency, format_number
 from utils.table_utils import configure_table_columns
+from utils.date_format import fmt_date
+from utils.icon_loader import format_cell_money
 
 try:
     import os
@@ -38,6 +40,23 @@ try:
         WEBENGINE_AVAILABLE = True
 except Exception:
     WEBENGINE_AVAILABLE = False
+
+
+def describe_return_settlement(settlements) -> str:
+    """Human-readable summary of the money side of a recorded return."""
+    lines = []
+    for s in settlements or []:
+        parts = [
+            f"قيمة الفاتورة بعد المرتجع: {float(s.get('new_total') or 0.0):,.2f} ج.م",
+            f"المدفوع بعد المرتجع: {float(s.get('new_paid') or 0.0):,.2f} ج.م",
+            f"المتبقي: {float(s.get('new_remaining') or 0.0):,.2f} ج.م",
+        ]
+        if float(s.get("cash_refund") or 0.0) > 0.001:
+            parts.append(f"رد نقدي للعميل: {float(s['cash_refund']):,.2f} ج.م")
+        if float(s.get("credit_added") or 0.0) > 0.001:
+            parts.append(f"رصيد للعميل: {float(s['credit_added']):,.2f} ج.م")
+        lines.append(" | ".join(parts))
+    return "\n".join(lines)
 
 
 class SalesReturnDialog(QDialog):
@@ -54,6 +73,8 @@ class SalesReturnDialog(QDialog):
         self.saved_return_id = None
         self.saved_return_number = None
         self._is_saving = False
+        self.current_invoice = {}
+        self.settlement = []
 
         self.setWindowTitle("تسجيل مرتجع مبيعات")
         self.setLayoutDirection(Qt.RightToLeft)
@@ -126,7 +147,7 @@ class SalesReturnDialog(QDialog):
 
         self.dt_return_date = QDateEdit()
         self.dt_return_date.setCalendarPopup(True)
-        self.dt_return_date.setDisplayFormat("yyyy-MM-dd")
+        self.dt_return_date.setDisplayFormat("dd/MM/yyyy")
         self.dt_return_date.setDate(QDate.currentDate())
 
         self.inp_reason = QLineEdit()
@@ -135,6 +156,19 @@ class SalesReturnDialog(QDialog):
 
         self.inp_notes = QLineEdit()
         self.inp_notes.setPlaceholderText("ملاحظات إضافية (اختياري)...")
+
+        # Money settlement of any amount the customer paid above the new invoice value
+        self.cmb_refund_method = QComboBox()
+        self.cmb_refund_method.addItem("رد المبلغ الزائد نقداً للعميل (خارج من الخزنة)", "نقدي")
+        self.cmb_refund_method.addItem("ترك المبلغ الزائد رصيداً للعميل (يُخصم من فواتيره القادمة)", "رصيد")
+        self.cmb_refund_method.currentIndexChanged.connect(self._update_refund_preview)
+
+        self.lbl_settlement = QLabel("اختر الفاتورة والبند لعرض أثر المرتجع على المدفوع والمتبقي.")
+        self.lbl_settlement.setWordWrap(True)
+        self.lbl_settlement.setStyleSheet(
+            "background-color: #f1f5f9; color: #334155; font-weight: bold; padding: 5px 8px; "
+            "border-radius: 4px; border: 1px solid #cbd5e1;"
+        )
 
         grid.addWidget(QLabel("الفاتورة المرجعية:"), 0, 0)
         grid.addWidget(self.cmb_invoice, 0, 1, 1, 3)
@@ -156,11 +190,16 @@ class SalesReturnDialog(QDialog):
         grid.addWidget(self.cmb_condition, 4, 1, 1, 2)
         grid.addWidget(self.lbl_refund_total, 4, 3)
 
-        grid.addWidget(QLabel("سبب المرتجع *:"), 5, 0)
-        grid.addWidget(self.inp_reason, 5, 1, 1, 3)
+        grid.addWidget(QLabel("تسوية المبلغ الزائد:"), 5, 0)
+        grid.addWidget(self.cmb_refund_method, 5, 1, 1, 3)
 
-        grid.addWidget(QLabel("ملاحظات:"), 6, 0)
-        grid.addWidget(self.inp_notes, 6, 1, 1, 3)
+        grid.addWidget(self.lbl_settlement, 6, 0, 1, 4)
+
+        grid.addWidget(QLabel("سبب المرتجع *:"), 7, 0)
+        grid.addWidget(self.inp_reason, 7, 1, 1, 3)
+
+        grid.addWidget(QLabel("ملاحظات:"), 8, 0)
+        grid.addWidget(self.inp_notes, 8, 1, 1, 3)
 
         layout.addWidget(grp, 1)
 
@@ -199,7 +238,7 @@ class SalesReturnDialog(QDialog):
         for idx, inv in enumerate(invoices):
             cust_name = inv.get("display_customer_name") or inv.get("customer_name") or "عميل نقدي"
             self.cmb_invoice.addItem(
-                f"{inv['invoice_number']} | {inv['date']} | {cust_name} (الصافي بعد المرتجعات: {float(inv.get('display_total', inv['total'])):,.2f})",
+                f"{inv['invoice_number']} | {fmt_date(inv['date'])} | {cust_name} (الصافي بعد المرتجعات: {float(inv.get('display_total', inv['total'])):,.2f})",
                 inv["id"]
             )
             if preselect_invoice_id is not None and inv["id"] == preselect_invoice_id:
@@ -224,6 +263,8 @@ class SalesReturnDialog(QDialog):
 
     def _on_invoice_changed(self):
         inv_id = self.cmb_invoice.currentData()
+        self.current_invoice = self.sales_repo.get_sale_by_id(inv_id) if inv_id is not None else {}
+        self._refresh_refund_method_state()
         self.cmb_line.blockSignals(True)
         self.cmb_line.clear()
         if inv_id is not None:
@@ -255,10 +296,81 @@ class SalesReturnDialog(QDialog):
             self.spn_qty.setValue(min(float(self.spn_qty.value() or 1.0), rem))
         self._update_refund_preview()
 
+    def _refresh_refund_method_state(self):
+        """Credit can only be kept for a registered customer; a walk-in invoice refunds in cash."""
+        has_customer = bool((self.current_invoice or {}).get("customer_id"))
+        try:
+            credit_item = self.cmb_refund_method.model().item(1)
+            if credit_item is not None:
+                credit_item.setEnabled(has_customer)
+        except Exception:
+            pass
+        if not has_customer and self.cmb_refund_method.currentIndex() == 1:
+            self.cmb_refund_method.setCurrentIndex(0)
+
+    def _compute_settlement_preview(self) -> dict:
+        """
+        Money effect of the return being entered: the invoice value after the return, the paid amount
+        after the return, the remaining amount, and what happens to any amount the customer already
+        paid above the new invoice value (cash refund and/or customer credit).
+        """
+        inv = self.current_invoice or {}
+        line = self.cmb_line.currentData()
+        qty = float(self.spn_qty.value() or 0.0)
+        price = float(self.spn_unit_price.value() or 0.0)
+        refund = round(qty * price, 2)
+        empty = {
+            "refund": refund, "new_total": 0.0, "new_paid": 0.0, "new_remaining": 0.0,
+            "excess": 0.0, "cash_refund": 0.0, "credit_added": 0.0,
+        }
+        if not inv or not line:
+            return empty
+
+        total = float(inv.get("total") or 0.0)
+        paid = float(inv.get("paid_amount") or 0.0)
+        credit_used = float(inv.get("credit_applied") or 0.0)
+        returned_all = round(float(inv.get("returned_total") or 0.0) + refund, 2)
+        new_total = round(max(0.0, total - returned_all), 2)
+        excess = round(max(0.0, paid - new_total), 2)
+        cash_paid = round(max(0.0, paid - credit_used), 2)
+        method = self.cmb_refund_method.currentData()
+        if excess <= 0.0 or method == "رصيد":
+            cash_refund = 0.0
+        else:
+            cash_refund = round(min(excess, cash_paid), 2)
+        credit_added = round(excess - cash_refund, 2)
+        new_paid = round(max(0.0, paid - excess), 2)
+        new_remaining = round(max(0.0, new_total - new_paid), 2)
+        return {
+            "refund": refund, "new_total": new_total, "new_paid": new_paid,
+            "new_remaining": new_remaining, "excess": excess,
+            "cash_refund": cash_refund, "credit_added": credit_added,
+        }
+
     def _update_refund_preview(self):
         qty = float(self.spn_qty.value() or 0.0)
         price = float(self.spn_unit_price.value() or 0.0)
         self.lbl_refund_total.setText(f"إجمالي قيمة المرتجع: {qty * price:,.2f} ج.م")
+
+        if not self.current_invoice or not self.cmb_line.currentData():
+            self.lbl_settlement.setText("اختر الفاتورة والبند لعرض أثر المرتجع على المدفوع والمتبقي.")
+            return
+
+        p = self._compute_settlement_preview()
+        parts = [
+            f"قيمة الفاتورة بعد المرتجع: {p['new_total']:,.2f} ج.م",
+            f"المدفوع بعد المرتجع: {p['new_paid']:,.2f} ج.م",
+            f"المتبقي: {p['new_remaining']:,.2f} ج.م",
+        ]
+        if p["excess"] > 0.001:
+            parts.append(f"المبلغ الزائد المستحق للعميل: {p['excess']:,.2f} ج.م")
+            if p["cash_refund"] > 0.001:
+                parts.append(f"يُرد نقداً: {p['cash_refund']:,.2f} ج.م")
+            if p["credit_added"] > 0.001:
+                parts.append(f"يُضاف رصيداً للعميل: {p['credit_added']:,.2f} ج.م")
+        else:
+            parts.append("لا يوجد مبلغ زائد: المرتجع يخصم من قيمة الفاتورة والمديونية فقط")
+        self.lbl_settlement.setText(" | ".join(parts))
 
     def _on_save(self):
         if self._is_saving:
@@ -291,9 +403,11 @@ class SalesReturnDialog(QDialog):
                 notes=self.inp_notes.text().strip(),
                 condition=self.cmb_condition.currentData(),
                 return_date=self.dt_return_date.date().toString("yyyy-MM-dd"),
+                refund_method=self.cmb_refund_method.currentData(),
             )
             self.saved_return_id = ret_id
             self.saved_return_number = ret_no
+            self.settlement = list(getattr(self.sales_repo, "last_return_settlement", []) or [])
             self.accept()
         except ValueError as ve:
             QMessageBox.warning(self, "لا يمكن إتمام المرتجع", str(ve))
@@ -478,6 +592,14 @@ class SalesInvoiceViewDialog(QDialog):
         )
         self.btn_return.clicked.connect(self.open_return_dialog)
 
+        self.btn_receipt = QPushButton("🧾 إيصال حراري")
+        self.btn_receipt.setCursor(Qt.PointingHandCursor)
+        self.btn_receipt.setMinimumSize(130, 34)
+        self.btn_receipt.setStyleSheet(
+            "background-color: #0f766e; color: #ffffff; font-weight: bold; padding: 4px 14px; border-radius: 4px;"
+        )
+        self.btn_receipt.clicked.connect(self.open_receipt_preview)
+
         self.btn_print_invoice = QPushButton("🖨️ طباعة الفاتورة")
         self.btn_print_invoice.setCursor(Qt.PointingHandCursor)
         self.btn_print_invoice.setMinimumSize(150, 34)
@@ -505,6 +627,7 @@ class SalesInvoiceViewDialog(QDialog):
 
         f_lay.addWidget(self.btn_return)
         f_lay.addStretch(1)
+        f_lay.addWidget(self.btn_receipt)
         f_lay.addWidget(self.btn_print_invoice)
         f_lay.addWidget(self.btn_export_pdf)
         f_lay.addWidget(self.btn_close)
@@ -521,7 +644,7 @@ class SalesInvoiceViewDialog(QDialog):
 
         self.lbl_header.setText(f"🧾 تفاصيل فاتورة المبيعات المحفوظة رقم: {inv_no}")
         self.lbl_inv_number.setText(f"رقم الفاتورة: {inv_no}")
-        self.lbl_inv_date.setText(f"التاريخ: {inv_date}")
+        self.lbl_inv_date.setText(f"التاريخ: {fmt_date(inv_date)}")
         self.lbl_inv_time.setText(f"وقت الإنشاء: {inv_time}")
         self.lbl_customer.setText(f"العميل: {cust_name}")
         self.lbl_payment_type.setText(f"طريقة الدفع: {pay_type}")
@@ -555,7 +678,10 @@ class SalesInvoiceViewDialog(QDialog):
         self.lbl_subtotal.setText(f"إجمالي الأصناف بعد المرتجعات: {subtotal:,.2f} ج.م")
         self.lbl_discount.setText(f"الخصم بعد المرتجعات: {discount:,.2f} ج.م" if float(inv.get("returned_total") or 0.0) > 0 else f"الخصم: {disc_disp}")
         self.lbl_total.setText(f"الصافي بعد المرتجعات: {total:,.2f} ج.م")
-        self.lbl_paid.setText(f"المدفوع: {paid:,.2f} ج.م")
+        self.lbl_paid.setText(
+            f"المدفوع: {paid:,.2f} ج.م (منها {float(inv.get('credit_applied') or 0.0):,.2f} من رصيد العميل)"
+            if float(inv.get("credit_applied") or 0.0) > 0.001 else f"المدفوع: {paid:,.2f} ج.م"
+        )
         if remaining < -0.005:
             self.lbl_remaining.setText(f"رصيد للعميل: {abs(remaining):,.2f} ج.م")
         else:
@@ -728,6 +854,15 @@ class SalesInvoiceViewDialog(QDialog):
         except Exception as e:
             QMessageBox.critical(self, "خطأ في التصدير", f"تعذر إنشاء ملف PDF:\n{str(e)}")
 
+    def open_receipt_preview(self):
+        """Thermal receipt (58 mm / 80 mm) preview and print for this invoice."""
+        try:
+            from ui.dialogs.receipt_preview_dialog import ReceiptPreviewDialog
+            dlg = ReceiptPreviewDialog(self.invoice_data, parent=self)
+            dlg.exec()
+        except Exception as e:
+            QMessageBox.critical(self, "خطأ", f"تعذر فتح معاينة الإيصال الحراري:\n{str(e)}")
+
     def open_return_dialog(self):
         dlg = SalesReturnDialog(parent=self, preselect_invoice_id=self.invoice_data.get("id"))
         if dlg.exec() == QDialog.Accepted:
@@ -780,27 +915,34 @@ class SalesPOSView(QWidget):
         mode_lay.setContentsMargins(8, 5, 8, 5)
         mode_lay.setSpacing(8)
 
-        self.btn_mode_new = QPushButton("🧾 إنشاء فاتورة مبيعات جديدة")
+        # The ribbon already carries إنشاء فاتورة and تسجيل مرتجع, so this row keeps only a
+        # slim tab switch between the entry screen and the saved-invoices log.
+        tab_style = """
+            QPushButton {
+                background: transparent;
+                color: #475569;
+                font-weight: bold;
+                font-size: 9pt;
+                border: none;
+                border-bottom: 2px solid transparent;
+                padding: 2px 12px;
+            }
+            QPushButton:hover { color: #1685E5; }
+        """
+        self.btn_mode_new = QPushButton("فاتورة جديدة")
         self.btn_mode_new.setCursor(Qt.PointingHandCursor)
-        self.btn_mode_new.setFixedHeight(30)
+        self.btn_mode_new.setFixedHeight(26)
+        self.btn_mode_new.setStyleSheet(tab_style)
         self.btn_mode_new.clicked.connect(lambda: self.switch_mode(0))
 
-        self.btn_mode_history = QPushButton("📋 سجل فواتير المبيعات السابقة والطباعة")
+        self.btn_mode_history = QPushButton("سجل الفواتير")
         self.btn_mode_history.setCursor(Qt.PointingHandCursor)
-        self.btn_mode_history.setFixedHeight(30)
+        self.btn_mode_history.setFixedHeight(26)
+        self.btn_mode_history.setStyleSheet(tab_style)
         self.btn_mode_history.clicked.connect(lambda: self.switch_mode(1))
-
-        self.btn_open_return = QPushButton("↩️ تسجيل مرتجع مبيعات")
-        self.btn_open_return.setCursor(Qt.PointingHandCursor)
-        self.btn_open_return.setFixedHeight(30)
-        self.btn_open_return.setStyleSheet(
-            "background-color: #d97706; color: #ffffff; font-weight: bold; padding: 0 12px; border-radius: 4px; border: none;"
-        )
-        self.btn_open_return.clicked.connect(self.open_sales_return_dialog)
 
         mode_lay.addWidget(self.btn_mode_new)
         mode_lay.addWidget(self.btn_mode_history)
-        mode_lay.addWidget(self.btn_open_return)
         mode_lay.addStretch(1)
 
         lbl_hint = QLabel("⚡ خصم تلقائي من أقدم صلاحية صالحة (FEFO) مع دعم تعدد الأصناف في الفاتورة الواحدة")
@@ -824,9 +966,10 @@ class SalesPOSView(QWidget):
         # 1. Invoice Header Bar (Invoice No, Date, Customer, Quick Add Customer, Payment Type)
         hdr_frame = QFrame(self)
         hdr_frame.setStyleSheet("QFrame { background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 4px; }")
-        hdr_row = QHBoxLayout(hdr_frame)
-        hdr_row.setContentsMargins(8, 5, 8, 5)
-        hdr_row.setSpacing(8)
+        hdr_row = QGridLayout(hdr_frame)
+        hdr_row.setContentsMargins(10, 7, 10, 7)
+        hdr_row.setHorizontalSpacing(8)
+        hdr_row.setVerticalSpacing(6)
 
         self.inp_inv_no = QLineEdit()
         self.inp_inv_no.setReadOnly(True)
@@ -838,7 +981,7 @@ class SalesPOSView(QWidget):
 
         self.dt_inv_date = QDateEdit()
         self.dt_inv_date.setCalendarPopup(True)
-        self.dt_inv_date.setDisplayFormat("yyyy-MM-dd")
+        self.dt_inv_date.setDisplayFormat("dd/MM/yyyy")
         self.dt_inv_date.setDate(QDate.currentDate())
         self.dt_inv_date.setMaximumWidth(115)
 
@@ -866,21 +1009,36 @@ class SalesPOSView(QWidget):
 
         self.cmb_payment_type = QComboBox()
         self.cmb_payment_type.addItems(["نقدي", "آجل", "دفع جزئي"])
-        self.cmb_payment_type.setMaximumWidth(105)
+        self.cmb_payment_type.setMinimumWidth(120)
         self.cmb_payment_type.currentTextChanged.connect(self._on_payment_type_changed)
 
         self.inp_notes = QLineEdit()
         self.inp_notes.setPlaceholderText("ملاحظات الفاتورة (اختياري)...")
 
-        hdr_row.addWidget(QLabel("رقم الفاتورة:"))
-        hdr_row.addWidget(self.inp_inv_no)
-        hdr_row.addWidget(QLabel("العميل:"))
-        hdr_row.addWidget(self.cmb_customer, 2)
-        hdr_row.addWidget(self.btn_quick_customer)
-        hdr_row.addWidget(QLabel("طريقة الدفع:"))
-        hdr_row.addWidget(self.cmb_payment_type)
-        hdr_row.addWidget(QLabel("ملاحظات:"))
-        hdr_row.addWidget(self.inp_notes, 3)
+        for field in (self.inp_inv_no, self.dt_inv_date, self.inp_inv_time,
+                      self.cmb_customer, self.cmb_payment_type, self.inp_notes):
+            field.setFixedHeight(28)
+
+        # Row 1: invoice number, date, time, payment method
+        hdr_row.addWidget(QLabel("رقم الفاتورة:"), 0, 0)
+        hdr_row.addWidget(self.inp_inv_no, 0, 1)
+        hdr_row.addWidget(QLabel("التاريخ:"), 0, 2)
+        hdr_row.addWidget(self.dt_inv_date, 0, 3)
+        hdr_row.addWidget(QLabel("الوقت:"), 0, 4)
+        hdr_row.addWidget(self.inp_inv_time, 0, 5)
+        hdr_row.addWidget(QLabel("طريقة الدفع:"), 0, 6)
+        hdr_row.addWidget(self.cmb_payment_type, 0, 7)
+
+        # Row 2: customer (stretches), quick add, notes (stretches)
+        hdr_row.addWidget(QLabel("العميل:"), 1, 0)
+        hdr_row.addWidget(self.cmb_customer, 1, 1, 1, 3)
+        hdr_row.addWidget(self.btn_quick_customer, 1, 4)
+        hdr_row.addWidget(QLabel("ملاحظات:"), 1, 5)
+        hdr_row.addWidget(self.inp_notes, 1, 6, 1, 2)
+
+        hdr_row.setColumnStretch(1, 3)
+        hdr_row.setColumnStretch(3, 2)
+        hdr_row.setColumnStretch(7, 2)
         pos_layout.addWidget(hdr_frame)
 
         # 2. Item Entry Bar (Arabic Search + Product Combo + Unit + Available Badge + Qty + Price + Add Button)
@@ -1160,6 +1318,15 @@ class SalesPOSView(QWidget):
         )
         self.btn_print_inv.clicked.connect(self.print_selected_invoice)
         h_top.addWidget(self.btn_print_inv)
+
+        self.btn_print_receipt = QPushButton("🧾 إيصال حراري")
+        self.btn_print_receipt.setCursor(Qt.PointingHandCursor)
+        self.btn_print_receipt.setFixedHeight(30)
+        self.btn_print_receipt.setStyleSheet(
+            "background-color: #0f766e; color: #ffffff; font-weight: bold; padding: 4px 14px; border-radius: 4px; border: none;"
+        )
+        self.btn_print_receipt.clicked.connect(self.print_receipt_selected)
+        h_top.addWidget(self.btn_print_receipt)
         hist_layout.addLayout(h_top)
 
         self.tbl_history = QTableWidget(self)
@@ -1191,6 +1358,17 @@ class SalesPOSView(QWidget):
 
     def switch_mode(self, index: int):
         self.stack.setCurrentIndex(index)
+        if hasattr(self, "btn_mode_new") and hasattr(self, "btn_mode_history"):
+            active = (
+                "background: transparent; color: #1685E5; font-weight: bold; font-size: 9pt;"
+                " border: none; border-bottom: 2px solid #1685E5; padding: 2px 12px;"
+            )
+            idle = (
+                "background: transparent; color: #475569; font-weight: bold; font-size: 9pt;"
+                " border: none; border-bottom: 2px solid transparent; padding: 2px 12px;"
+            )
+            self.btn_mode_new.setStyleSheet(active if index == 0 else idle)
+            self.btn_mode_history.setStyleSheet(active if index == 1 else idle)
         if index == 0:
             self.btn_mode_new.setStyleSheet(
                 "background-color: #1685E5; color: #ffffff; font-weight: bold; padding: 0 14px; border-radius: 4px; border: none;"
@@ -1261,7 +1439,7 @@ class SalesPOSView(QWidget):
             it0 = QTableWidgetItem(inv["invoice_number"])
             it0.setData(Qt.UserRole, inv["id"])
             self.tbl_history.setItem(idx, 0, it0)
-            self.tbl_history.setItem(idx, 1, QTableWidgetItem(inv["date"]))
+            self.tbl_history.setItem(idx, 1, QTableWidgetItem(fmt_date(inv["date"])))
             inv_time = inv.get("display_time") or self.sales_repo.extract_invoice_time(inv)
             self.tbl_history.setItem(idx, 2, QTableWidgetItem(inv_time))
             self.tbl_history.setItem(idx, 3, QTableWidgetItem(inv.get("display_customer_name") or "عميل نقدي"))
@@ -1272,9 +1450,11 @@ class SalesPOSView(QWidget):
                 disc_txt = f"{float(inv.get('display_discount') or 0.0):.2f}"
             self.tbl_history.setItem(idx, 6, QTableWidgetItem(disc_txt))
             self.tbl_history.setItem(idx, 7, QTableWidgetItem(f"{float(inv.get('display_total', inv['total'])):.2f}"))
-            self.tbl_history.setItem(idx, 8, QTableWidgetItem(f"{float(inv['paid_amount']):.2f}"))
+            self.tbl_history.setItem(idx, 8, QTableWidgetItem(format_cell_money(inv['paid_amount'])))
             rem = float(inv.get("display_remaining_amount", inv["remaining_amount"]))
-            rem_item = QTableWidgetItem(f"{rem:.2f}" if rem >= 0 else f"رصيد {abs(rem):.2f}")
+            rem_item = QTableWidgetItem(
+                format_cell_money(rem) if rem >= 0 else f"رصيد {format_cell_money(abs(rem))}"
+            )
             if rem > 0:
                 rem_item.setForeground(QBrush(QColor("#dc2626")))
                 rem_item.setFont(QFont("Segoe UI", 9, QFont.Bold))
@@ -1756,11 +1936,11 @@ class SalesPOSView(QWidget):
         dlg = SalesReturnDialog(parent=self.window(), preselect_invoice_id=preselect_invoice_id)
         if dlg.exec() == QDialog.Accepted:
             self._on_return_recorded()
-            QMessageBox.information(
-                self,
-                "تم تسجيل المرتجع",
-                f"تم تسجيل مرتجع المبيعات رقم {dlg.saved_return_number} وتحديث المخزون وسجل الحركات بنجاح."
-            )
+            settlement_text = describe_return_settlement(dlg.settlement)
+            message = f"تم تسجيل مرتجع المبيعات رقم {dlg.saved_return_number} وتحديث المخزون وسجل الحركات بنجاح."
+            if settlement_text:
+                message += f"\n{settlement_text}"
+            QMessageBox.information(self, "تم تسجيل المرتجع", message)
             return dlg.saved_return_id
         return None
 
@@ -1800,5 +1980,33 @@ class SalesPOSView(QWidget):
             return
         inv_id = self.tbl_history.item(row, 0).data(Qt.UserRole)
         self.print_invoice_by_id(inv_id)
+
+    def print_receipt_by_id(self, inv_id: int):
+        """Opens the thermal receipt preview (58 mm / 80 mm) for a saved invoice."""
+        inv = self.sales_repo.get_sale_by_id(inv_id)
+        if not inv:
+            QMessageBox.warning(self, "تنبيه", "تعذر العثور على بيانات الفاتورة المحددة.")
+            return None
+        try:
+            from ui.dialogs.receipt_preview_dialog import ReceiptPreviewDialog
+            dlg = ReceiptPreviewDialog(inv, parent=self.window())
+            dlg.exec()
+            return dlg
+        except Exception as e:
+            QMessageBox.critical(self, "خطأ في الطباعة", f"تعذر فتح معاينة الإيصال الحراري:\n{str(e)}")
+            return None
+
+    def print_receipt_selected(self):
+        row = self.tbl_history.currentRow()
+        if row < 0:
+            QMessageBox.information(self, "تنبيه", "يرجى اختيار فاتورة من سجل الفواتير لطباعة إيصالها.")
+            return
+        item = self.tbl_history.item(row, 0)
+        if not item:
+            return
+        inv_id = item.data(Qt.UserRole)
+        if inv_id:
+            self.print_receipt_by_id(int(inv_id))
+
 
 
