@@ -1,0 +1,71 @@
+name: Build license tool
+
+# Builds AgriStoreLicenseTool.exe, the standalone tool for issuing customer
+# license files. Separate from the app build and its releases.
+#
+# Start a build: Actions -> "Build license tool" -> Run workflow
+# or push a tag:  git tag license-tool-v1.0.0 && git push origin license-tool-v1.0.0
+#
+# Download: https://github.com/<owner>/agristore/releases/download/license-tool-v<version>/AgriStoreLicenseTool.exe
+#
+# The steps live in build_scripts/build_license_tool.ps1 so they can be reviewed
+# and run on a normal PC too.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version for the release tag, e.g. 1.0.0"
+        required: true
+        default: "1.0.0"
+      publish_release:
+        description: "Publish the exe as a GitHub release asset"
+        type: boolean
+        default: true
+  push:
+    tags:
+      - "license-tool-v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-license-tool-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build license tool
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: "utf-8"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          architecture: "x64"
+          cache: "pip"
+          cache-dependency-path: "requirements.txt"
+
+      - name: Build, verify and publish
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION_INPUT: ${{ inputs.version }}
+          PUBLISH_INPUT: ${{ inputs.publish_release }}
+        run: ./build_scripts/build_license_tool.ps1
+
+      - name: Upload the tool
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: AgriStoreLicenseTool-${{ github.run_number }}
+          path: |
+            AgriStoreLicenseTool.exe
+            ${{ runner.temp }}/license-tool-source-selfcheck.json
+            ${{ runner.temp }}/license-tool-frozen-selfcheck.json
+          if-no-files-found: warn
