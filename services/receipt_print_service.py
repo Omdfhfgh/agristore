@@ -217,7 +217,7 @@ class _ReceiptWriter:
 
     def grid_table(self, rows, widths, aligns, header=None, bold_rows=(),
                    thick_top_rows=(), size=None, top=0.0, bottom=2.5,
-                   padding=1.2, header_size=None):
+                   padding=1.2, header_size=None, block_bottom=0.0):
         """
         rows           : list of lists of str (a None cell is left empty)
         widths         : percentage widths, first entry = rightmost column
@@ -246,17 +246,17 @@ class _ReceiptWriter:
             thick = 1.2 if (r - offset) in thick_top_rows else 0.5
             for col, value in enumerate(row):
                 self._fill_cell(table, r, col, value, aligns[col], bold=is_bold,
-                                size=size, top=thick)
+                                size=size, top=thick, block_bottom=block_bottom)
 
         self._after_table()
         return table
 
     def _fill_cell(self, table, row, col, text, align, bold=False, size=None,
-                   top=0.5, bottom=0.5):
+                   top=0.5, bottom=0.5, block_bottom=0.0):
         cell = table.cellAt(row, col)
         self._apply_cell_borders(cell, top=top, bottom=bottom, left=0.5, right=0.5)
         cursor = cell.firstCursorPosition()
-        cursor.setBlockFormat(self._block_format(align))
+        cursor.setBlockFormat(self._block_format(align, bottom=block_bottom))
         if text is not None:
             cursor.insertText(str(text), self._char_format(bold, size))
 
@@ -591,6 +591,7 @@ class ReceiptPrintService:
             size=item_size,
             header_size=item_size - (1.2 if compact else 0.8),
             padding=1.4,
+            block_bottom=round(item_size * 0.55, 2),
         )
 
         # 4. Totals, set apart in their own box
@@ -612,12 +613,17 @@ class ReceiptPrintService:
             ["الدفع", rtl_safe(payment_type)],
             ["المدفوع", money(totals["paid"])],
         ]
-        if totals["remaining"] < -0.005:
-            payment_rows.append(["الباقي", money(abs(totals["remaining"]))])
-        elif totals["remaining"] > 0.005:
-            payment_rows.append(["المتبقي", money(totals["remaining"])])
+        # Change or balance due is worked out from what the receipt itself prints
+        # (paid + credit against the net), so the row can never contradict the totals.
+        balance = round(
+            totals["total"] - (totals["paid"] + totals["credit_applied"]), 2
+        )
+        if balance < -0.005:
+            payment_rows.append(["الباقي للعميل", money(abs(balance))])
+        elif balance > 0.005:
+            payment_rows.append(["المتبقي عليه", money(balance)])
         else:
-            payment_rows.append(["الباقي", money(0.0)])
+            payment_rows.append(["الباقي للعميل", money(0.0)])
 
         # Both money boxes share one fit so their columns line up with each other.
         money_texts = [row[1] for row in total_rows + payment_rows]
