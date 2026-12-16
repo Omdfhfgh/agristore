@@ -18,9 +18,14 @@ _ARABIC_CHAR_MAP = str.maketrans({
     "ى": "ي",
     "ئ": "ي",
     "ؤ": "و",
+    "ة": "ه",
 })
 
 _WHITESPACE_RE = re.compile(r"\s+")
+
+# Dashes, dots and slashes are separators people type inconsistently in phone
+# numbers and codes ("0100-123-4567" vs "0100 123 4567").
+_SEPARATOR_RE = re.compile(r"[-_./\\|:,]+")
 
 
 def normalize_arabic(text: str) -> str:
@@ -29,16 +34,36 @@ def normalize_arabic(text: str) -> str:
     1. Converts أ, إ, آ, ٱ -> ا
     2. Converts ى, ئ -> ي
     3. Converts ؤ -> و
-    4. Strips Arabic diacritics (Tashkeel) and Tatweel (ـ)
-    5. Collapses repeated whitespace and lowercases Latin characters
+    4. Converts ة -> ه
+    5. Strips Arabic diacritics (Tashkeel) and Tatweel (ـ)
+    6. Turns dashes, dots and slashes into spaces so "0100-123-4567" and
+       "0100 123 4567" compare equal
+    7. Collapses repeated whitespace and lowercases Latin characters
     """
     if not text:
         return ""
     s = str(text)
     s = _DIACRITICS_RE.sub("", s)
     s = s.translate(_ARABIC_CHAR_MAP)
+    s = _SEPARATOR_RE.sub(" ", s)
     s = _WHITESPACE_RE.sub(" ", s).strip().lower()
     return s
+
+
+def digits_only(text: str) -> str:
+    """Keeps only the digits, so a phone matches however it was typed."""
+    if not text:
+        return ""
+    s = str(text)
+    out = []
+    for ch in s:
+        if "0" <= ch <= "9":
+            out.append(ch)
+        elif "\u0660" <= ch <= "\u0669":  # Arabic-Indic digits
+            out.append(str(ord(ch) - 0x0660))
+        elif "\u06f0" <= ch <= "\u06f9":  # Persian digits
+            out.append(str(ord(ch) - 0x06F0))
+    return "".join(out)
 
 
 def matches_arabic_query(query: str, *fields: str) -> bool:
@@ -52,6 +77,11 @@ def matches_arabic_query(query: str, *fields: str) -> bool:
     combined = " ".join(normalize_arabic(f) for f in fields if f)
     if norm_q in combined:
         return True
+    query_digits = digits_only(query)
+    if len(query_digits) >= 3:
+        for field in fields:
+            if query_digits in digits_only(field):
+                return True
     tokens = norm_q.split(" ")
     return all(tok in combined for tok in tokens)
 

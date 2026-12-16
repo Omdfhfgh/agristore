@@ -78,6 +78,15 @@ def fmt_money(value) -> str:
     return f"{v:,.2f}"
 
 
+def fmt_money_exact(value) -> str:
+    """Always two decimals, so money columns line up under each other."""
+    try:
+        v = float(value or 0.0)
+    except (TypeError, ValueError):
+        return "0.00"
+    return f"{v:,.2f}"
+
+
 def fmt_qty(value) -> str:
     try:
         v = round(float(value or 0.0), 2)
@@ -94,7 +103,7 @@ def rtl_safe(text) -> str:
 
 
 class _ReceiptWriter:
-    """Appends RTL paragraphs, dashed rules and mirrored tables to a document."""
+    """Appends RTL paragraphs, bordered blocks and ruled tables to a document."""
 
     def __init__(self, doc: QTextDocument, base_point_size: float):
         self.doc = doc
@@ -129,12 +138,127 @@ class _ReceiptWriter:
         self.cursor = QTextCursor(self.doc)
         self.cursor.movePosition(QTextCursor.End)
 
-    # -- content -------------------------------------------------------
     def paragraph(self, text="", align=Qt.AlignRight, bold=False, size=None,
                   top=0.0, bottom=0.0):
         self._start_block(self._block_format(align, top, bottom))
         if text:
             self.cursor.insertText(text, self._char_format(bold, size))
+
+    # -- table plumbing ------------------------------------------------
+    def _table_format(self, widths=None, border=1.0, padding=1.2,
+                      top=1.5, bottom=1.5) -> QTextTableFormat:
+        fmt = QTextTableFormat()
+        fmt.setLayoutDirection(Qt.RightToLeft)
+        fmt.setWidth(QTextLength(QTextLength.PercentageLength, 100))
+        fmt.setBorder(float(border))
+        fmt.setBorderBrush(QColor(0, 0, 0))
+        fmt.setBorderStyle(
+            QTextFrameFormat.BorderStyle_Solid if border > 0
+            else QTextFrameFormat.BorderStyle_None
+        )
+        fmt.setCellPadding(float(padding))
+        fmt.setCellSpacing(0.0)
+        fmt.setTopMargin(float(top))
+        fmt.setBottomMargin(float(bottom))
+        if widths:
+            fmt.setColumnWidthConstraints(
+                [QTextLength(QTextLength.PercentageLength, float(w)) for w in widths]
+            )
+        return fmt
+
+    @staticmethod
+    def _apply_cell_borders(cell, top=0.5, bottom=0.5, left=0.5, right=0.5,
+                            dashed=False):
+        """Draws the cell's own rules so a table reads as a real ruled grid."""
+        if max(top, bottom, left, right) <= 0:
+            return
+        fmt = QTextTableCellFormat()
+        style = (
+            QTextFrameFormat.BorderStyle_Dashed if dashed
+            else QTextFrameFormat.BorderStyle_Solid
+        )
+        for side, width in (("Top", top), ("Bottom", bottom),
+                            ("Left", left), ("Right", right)):
+            if width and width > 0:
+                getattr(fmt, "set%sBorder" % side)(float(width))
+                getattr(fmt, "set%sBorderBrush" % side)(QColor(0, 0, 0))
+                getattr(fmt, "set%sBorderStyle" % side)(style)
+        cell.setFormat(fmt)
+
+    def box(self, lines, border=1.0, padding=2.0, top=0.0, bottom=2.0):
+        """
+        A bordered block around one or more lines.
+
+        lines: list of dicts {text, align, bold, size, top, bottom}
+        """
+        fmt = self._table_format(border=border, padding=padding,
+                                 top=top, bottom=bottom)
+        table = self.cursor.insertTable(1, 1, fmt)
+        self._first = False
+        cell = table.cellAt(0, 0)
+        cursor = cell.firstCursorPosition()
+        for index, line in enumerate(lines):
+            block = self._block_format(
+                line.get("align", Qt.AlignRight),
+                line.get("top", 0.0),
+                line.get("bottom", 0.0),
+            )
+            if index == 0:
+                cursor.setBlockFormat(block)
+            else:
+                cursor.insertBlock(block)
+            text = line.get("text")
+            if text:
+                cursor.insertText(
+                    str(text),
+                    self._char_format(line.get("bold", False), line.get("size")),
+                )
+        self._after_table()
+
+    def grid_table(self, rows, widths, aligns, header=None, bold_rows=(),
+                   thick_top_rows=(), size=None, top=0.0, bottom=2.5,
+                   padding=1.2, header_size=None):
+        """
+        rows           : list of lists of str (a None cell is left empty)
+        widths         : percentage widths, first entry = rightmost column
+        aligns         : Qt alignment per column, first entry = rightmost column
+        bold_rows      : indexes of data rows to render bold
+        thick_top_rows : indexes of data rows that get a heavy rule above them
+        """
+        column_count = len(widths)
+        total_rows = len(rows) + (1 if header else 0)
+
+        fmt = self._table_format(widths=widths, border=1.0, padding=padding,
+                                 top=top, bottom=bottom)
+        table = self.cursor.insertTable(total_rows, column_count, fmt)
+        self._first = False
+
+        offset = 0
+        if header:
+            for col, label in enumerate(header):
+                self._fill_cell(table, 0, col, label, aligns[col], bold=True,
+                                size=header_size if header_size else size,
+                                top=0.5, bottom=0.8)
+            offset = 1
+
+        for r, row in enumerate(rows, start=offset):
+            is_bold = (r - offset) in bold_rows
+            thick = 1.2 if (r - offset) in thick_top_rows else 0.5
+            for col, value in enumerate(row):
+                self._fill_cell(table, r, col, value, aligns[col], bold=is_bold,
+                                size=size, top=thick)
+
+        self._after_table()
+        return table
+
+    def _fill_cell(self, table, row, col, text, align, bold=False, size=None,
+                   top=0.5, bottom=0.5):
+        cell = table.cellAt(row, col)
+        self._apply_cell_borders(cell, top=top, bottom=bottom, left=0.5, right=0.5)
+        cursor = cell.firstCursorPosition()
+        cursor.setBlockFormat(self._block_format(align))
+        if text is not None:
+            cursor.insertText(str(text), self._char_format(bold, size))
 
     def rule(self, dashed=True, top=2.0, bottom=2.0):
         """Separator line drawn as the top border of a one-cell table."""
@@ -162,55 +286,6 @@ class _ReceiptWriter:
         cursor.setBlockFormat(self._block_format(Qt.AlignRight))
         cursor.insertText(" ", self._char_format(size=max(1.0, self.base_pt - 6.0)))
         self._after_table()
-
-    def table(self, rows, widths, aligns, header=None, bold_rows=(), size=None,
-              top=0.5, bottom=0.5):
-        """
-        rows      : list of lists of str (a None cell is left empty)
-        widths    : percentage widths, first entry = rightmost column
-        aligns    : Qt alignment per column, first entry = rightmost column
-        bold_rows : indexes of rows to render bold
-        """
-        column_count = len(widths)
-        total_rows = len(rows) + (1 if header else 0)
-
-        fmt = QTextTableFormat()
-        fmt.setLayoutDirection(Qt.RightToLeft)
-        fmt.setWidth(QTextLength(QTextLength.PercentageLength, 100))
-        fmt.setBorder(0)
-        fmt.setBorderStyle(QTextFrameFormat.BorderStyle_None)
-        fmt.setCellPadding(0.8)
-        fmt.setCellSpacing(0)
-        fmt.setTopMargin(top)
-        fmt.setBottomMargin(bottom)
-        fmt.setColumnWidthConstraints(
-            [QTextLength(QTextLength.PercentageLength, float(w)) for w in widths]
-        )
-
-        table = self.cursor.insertTable(total_rows, column_count, fmt)
-        self._first = False
-
-        offset = 0
-        if header:
-            for col, label in enumerate(header):
-                self._fill_cell(table, 0, col, label, aligns[col], bold=True, size=size)
-            offset = 1
-
-        for r, row in enumerate(rows, start=offset):
-            is_bold = (r - offset) in bold_rows
-            for col, value in enumerate(row):
-                if value is None:
-                    continue
-                self._fill_cell(table, r, col, value, aligns[col], bold=is_bold, size=size)
-
-        self._after_table()
-        return table
-
-    def _fill_cell(self, table, row, col, text, align, bold=False, size=None):
-        cell = table.cellAt(row, col)
-        cursor = cell.firstCursorPosition()
-        cursor.setBlockFormat(self._block_format(align))
-        cursor.insertText(str(text), self._char_format(bold, size))
 
 
 class ReceiptPrintService:
@@ -319,6 +394,7 @@ class ReceiptPrintService:
             "remaining": remaining,
             "returned_total": float(inv.get("returned_total") or 0.0),
             "credit_applied": self.credit_applied(inv),
+            "tax": float(inv.get("tax_amount") or inv.get("tax") or 0.0),
         }
 
     @staticmethod
@@ -333,12 +409,81 @@ class ReceiptPrintService:
         return name, qty, price, line_total
 
     # ------------------------------------------------------------------ #
+    # Width measurement, in the document's own units
+    # ------------------------------------------------------------------ #
+    @staticmethod
+    def _text_width_pt(text, size_pt, bold=False) -> float:
+        """Width of a string at a given point size, measured by Qt's own layout."""
+        doc = QTextDocument()
+        doc.setDocumentMargin(0.0)
+        font = QFont(ReceiptPrintService.FONT_FAMILY, 0)
+        font.setPointSizeF(float(size_pt))
+        doc.setDefaultFont(font)
+        char_format = QTextCharFormat()
+        char_format.setFontPointSize(float(size_pt))
+        char_format.setFontWeight(QFont.Bold if bold else QFont.Normal)
+        cursor = QTextCursor(doc)
+        cursor.insertText(str(text or ""), char_format)
+        return float(doc.idealWidth())
+
+    def _fit_columns(self, available_pt, fixed_sets, header=None, start_size=7.0,
+                     min_size=4.6, flexible_min_share=0.30, padding=1.4,
+                     safety=1.0, bold_fixed_texts=None, header_drop=0.3):
+        """
+        Largest font size (from start_size down to min_size) at which the fixed
+        columns still fit beside a first column that keeps at least
+        flexible_min_share of the width.
+
+        fixed_sets : one list of strings per fixed column, in reading order after
+                     the flexible first column.
+        header     : the column titles in the same order (the first one belongs to
+                     the flexible column).
+        Returns (size, [percentage widths]).
+        """
+        per_column_pad = 2.0 * (padding + 0.5)
+        size = float(start_size)
+        fixed_w = []
+        flexible = 0.0
+        while True:
+            fixed_w = []
+            for index, texts in enumerate(fixed_sets):
+                widest = 0.0
+                for text in texts:
+                    widest = max(widest, self._text_width_pt(text, size))
+                if header and (index + 1) < len(header):
+                    widest = max(
+                        widest,
+                        self._text_width_pt(
+                            header[index + 1], size - header_drop, bold=True
+                        ),
+                    )
+                if index == 0 and bold_fixed_texts:
+                    for text in bold_fixed_texts:
+                        widest = max(widest, self._text_width_pt(text, size, bold=True))
+                fixed_w.append(widest * safety + per_column_pad)
+            if header:
+                first_header = self._text_width_pt(header[0], size - header_drop, bold=True)
+            else:
+                first_header = 0.0
+            flexible = max(available_pt - sum(fixed_w), first_header + per_column_pad)
+            if flexible >= flexible_min_share * available_pt or size <= min_size:
+                break
+            size = round(size - 0.2, 2)
+        total = flexible + sum(fixed_w)
+        widths = [flexible / total * 100.0]
+        widths.extend(w / total * 100.0 for w in fixed_w)
+        return round(size, 2), widths
+
+    # ------------------------------------------------------------------ #
     # Document
     # ------------------------------------------------------------------ #
     def build_document(self, inv: dict, paper: str = None, printer=None) -> QTextDocument:
         paper = paper or self.paper_width()
         compact = paper == self.PAPER_58
         base_pt = self._base_point_size(paper)
+        available_pt = (
+            self.PAPER_WIDTHS_MM.get(paper, 80.0) - 2.0 * self.margin_mm(paper)
+        ) * 72.0 / 25.4
 
         doc = QTextDocument()
         option = QTextOption()
@@ -364,20 +509,40 @@ class ReceiptPrintService:
         inv_time = self._invoice_time(inv)
         cashier = (str(inv.get("sales_rep") or "").strip()) or "مدير النظام"
         customer = inv.get("display_customer_name") or inv.get("customer_name") or "عميل نقدي"
+        payment_type = str(inv.get("payment_type") or "").strip() or "نقدي"
         totals = self._totals(inv)
         lines = inv.get("lines") or []
+
+        currency = self.CURRENCY
+
+        def money(value) -> str:
+            """Amount and currency kept on one line (the space is non-breaking)."""
+            return "%s\u00a0%s" % (fmt_money_exact(value), currency)
 
         writer = _ReceiptWriter(doc, base_pt)
         writer.cursor.beginEditBlock()
 
-        # 1. Shop header
-        writer.paragraph(rtl_safe(shop_name), align=Qt.AlignHCenter, bold=True,
-                         size=base_pt + 3.0, bottom=0.5)
+        # 1. Shop header, framed
+        header_lines = [{
+            "text": rtl_safe(shop_name),
+            "align": Qt.AlignHCenter,
+            "bold": True,
+            "size": base_pt + (2.0 if compact else 2.5),
+        }]
         if shop_address:
-            writer.paragraph(rtl_safe(shop_address), align=Qt.AlignHCenter, size=base_pt - 1.0)
+            header_lines.append({
+                "text": rtl_safe(shop_address),
+                "align": Qt.AlignHCenter,
+                "size": base_pt - 1.0,
+                "top": 1.0,
+            })
         if shop_phone:
-            writer.paragraph(rtl_safe(shop_phone), align=Qt.AlignHCenter, size=base_pt - 1.0)
-        writer.rule(top=2.0, bottom=2.0)
+            header_lines.append({
+                "text": rtl_safe(shop_phone),
+                "align": Qt.AlignHCenter,
+                "size": base_pt - 1.0,
+            })
+        writer.box(header_lines, padding=2.2, top=0.0, bottom=2.5)
 
         # 2. Invoice block: label on the right, value on the left
         invoice_rows = [
@@ -388,84 +553,109 @@ class ReceiptPrintService:
             invoice_rows.append(["الوقت", rtl_safe(inv_time)])
         invoice_rows.append(["الكاشير", rtl_safe(cashier)])
         invoice_rows.append(["العميل", rtl_safe(customer)])
-        writer.table(
+        writer.grid_table(
             invoice_rows,
-            widths=[42, 58],
+            widths=[40, 60],
             aligns=[Qt.AlignRight, Qt.AlignLeft],
-            size=base_pt,
+            size=base_pt - 0.2,
         )
-        writer.rule(top=2.0, bottom=2.0)
 
-        # 3. Items, numbers under their own header columns
-        if compact:
-            item_rows = []
-            bold_rows = []
-            for line in lines:
-                name, qty, price, line_total = self._line_values(line)
-                item_rows.append([rtl_safe(name), fmt_money(line_total)])
-                item_rows.append([f"{fmt_qty(qty)} × {fmt_money(price)}", None])
-            writer.table(
-                item_rows,
-                widths=[60, 40],
-                aligns=[Qt.AlignRight, Qt.AlignLeft],
-                header=["الصنف", "إجمالي"],
-                size=base_pt - 0.5,
-            )
-        else:
-            item_rows = []
-            for line in lines:
-                name, qty, price, line_total = self._line_values(line)
-                item_rows.append([
-                    rtl_safe(name),
-                    fmt_qty(qty),
-                    fmt_money(price),
-                    fmt_money(line_total),
-                ])
-            writer.table(
-                item_rows,
-                widths=[46, 14, 16, 24],
-                aligns=[Qt.AlignRight, Qt.AlignCenter, Qt.AlignCenter, Qt.AlignLeft],
-                header=["الصنف", "كمية", "سعر", "إجمالي"],
-                size=base_pt - 0.6,
-            )
-        writer.rule(top=2.0, bottom=2.0)
+        # 3. Items: a ruled table, every number inside its own column
+        item_cells = []
+        for line in lines:
+            name, qty, price, line_total = self._line_values(line)
+            item_cells.append([
+                rtl_safe(name),
+                fmt_qty(qty),
+                fmt_money_exact(price),
+                fmt_money_exact(line_total),
+            ])
+        item_header = ["الصنف", "كمية", "سعر", "إجمالي"]
+        item_size, item_widths = self._fit_columns(
+            available_pt,
+            [[row[1] for row in item_cells],
+             [row[2] for row in item_cells],
+             [row[3] for row in item_cells]],
+            header=item_header,
+            start_size=base_pt - (0.4 if compact else 0.6),
+            min_size=4.4 if compact else 5.2,
+            flexible_min_share=0.34 if compact else 0.38,
+            safety=1.10,
+            header_drop=1.2 if compact else 0.8,
+        )
+        writer.grid_table(
+            item_cells,
+            widths=item_widths,
+            aligns=[Qt.AlignRight, Qt.AlignLeft, Qt.AlignLeft, Qt.AlignLeft],
+            header=item_header,
+            size=item_size,
+            header_size=item_size - (1.2 if compact else 0.8),
+            padding=1.4,
+        )
 
-        # 4. Totals
+        # 4. Totals, set apart in their own box
         has_returns = totals["returned_total"] > 0.001
-        net_label = "صافي الفاتورة بعد المرتجعات" if has_returns else "صافي الفاتورة"
-        total_rows = [["الإجمالي", f"{fmt_money(totals['subtotal'])} {self.CURRENCY}"]]
+        total_rows = [["الإجمالي", money(totals["subtotal"])]]
         if totals["discount"] > 0.001:
-            total_rows.append(["الخصم", f"{fmt_money(totals['discount'])} {self.CURRENCY}"])
-        total_rows.append([net_label, f"{fmt_money(totals['total'])} {self.CURRENCY}"])
+            total_rows.append(["الخصم", money(totals["discount"])])
+        if totals.get("tax", 0.0) > 0.001:
+            total_rows.append(["الضريبة", money(totals["tax"])])
+        total_rows.append(["الصافي", money(totals["total"])])
+        net_index = len(total_rows) - 1
         if has_returns:
-            total_rows.append(
-                ["إجمالي المرتجعات", f"{fmt_money(totals['returned_total'])} {self.CURRENCY}"]
-            )
+            total_rows.append(["المرتجعات", money(totals["returned_total"])])
         if totals["credit_applied"] > 0.001:
-            total_rows.append(
-                ["خصم من رصيد العميل", f"{fmt_money(totals['credit_applied'])} {self.CURRENCY}"]
-            )
-        total_rows.append(["المدفوع", f"{fmt_money(totals['paid'])} {self.CURRENCY}"])
-        if totals["remaining"] < -0.005:
-            total_rows.append(
-                ["رصيد دائن للعميل", f"{fmt_money(abs(totals['remaining']))} {self.CURRENCY}"]
-            )
-        else:
-            total_rows.append(["المتبقي", f"{fmt_money(max(0.0, totals['remaining']))} {self.CURRENCY}"])
+            total_rows.append(["رصيد العميل", money(totals["credit_applied"])])
 
-        net_index = 1 + (1 if totals["discount"] > 0.001 else 0)
-        writer.table(
+        # 5. Payment and change, its own box
+        payment_rows = [
+            ["الدفع", rtl_safe(payment_type)],
+            ["المدفوع", money(totals["paid"])],
+        ]
+        if totals["remaining"] < -0.005:
+            payment_rows.append(["الباقي", money(abs(totals["remaining"]))])
+        elif totals["remaining"] > 0.005:
+            payment_rows.append(["المتبقي", money(totals["remaining"])])
+        else:
+            payment_rows.append(["الباقي", money(0.0)])
+
+        # Both money boxes share one fit so their columns line up with each other.
+        money_texts = [row[1] for row in total_rows + payment_rows]
+        money_size, money_widths = self._fit_columns(
+            available_pt,
+            [money_texts],
+            header=None,
+            start_size=base_pt - 0.2,
+            min_size=4.6 if compact else 5.6,
+            flexible_min_share=0.38,
+            safety=1.06,
+            bold_fixed_texts=[money(totals["total"])],
+        )
+        writer.grid_table(
             total_rows,
-            widths=[54, 46],
+            widths=money_widths,
             aligns=[Qt.AlignRight, Qt.AlignLeft],
             bold_rows=(net_index,),
-            size=base_pt - 0.4,
+            thick_top_rows=(net_index,),
+            size=money_size,
         )
-        writer.rule(top=2.0, bottom=2.0)
+        writer.grid_table(
+            payment_rows,
+            widths=money_widths,
+            aligns=[Qt.AlignRight, Qt.AlignLeft],
+            size=money_size,
+            bottom=1.5,
+        )
 
-        # 5. Footer + the invoice number repeated in small type
-        writer.paragraph(rtl_safe(footer), align=Qt.AlignHCenter, size=base_pt - 0.6, top=1.0)
-        writer.paragraph(rtl_safe(str(inv_no)), align=Qt.AlignHCenter, size=base_pt - 1.8, top=0.5)
+        # 6. Footer: thank-you line, phone, invoice number
+        writer.rule(dashed=True, top=1.5, bottom=1.0)
+        writer.paragraph(rtl_safe(footer), align=Qt.AlignHCenter, bold=True,
+                         size=base_pt - 0.4, top=0.5)
+        if shop_phone:
+            writer.paragraph(rtl_safe(shop_phone), align=Qt.AlignHCenter,
+                             size=base_pt - 1.2)
+        writer.paragraph(rtl_safe(str(inv_no)), align=Qt.AlignHCenter,
+                         size=base_pt - 1.8, top=0.5)
 
         writer.cursor.endEditBlock()
 

@@ -2,7 +2,20 @@
 Customer, Supplier, and Expense Repositories
 """
 from database.db_manager import DatabaseManager
-from utils.arabic_search import normalize_arabic
+from utils.arabic_search import normalize_arabic, digits_only
+
+_PHONE_DIGITS_SQL = (
+    "REPLACE(REPLACE(REPLACE(REPLACE(COALESCE(phone, ''), ' ', ''), '-', ''), '+', ''), '.', '')"
+)
+
+
+def _phone_clause(search):
+    """Matches a phone however it was typed: 0100 123 4567 == 0100-123-4567."""
+    digits = digits_only(search)
+    if len(digits) < 3:
+        return "", []
+    return " OR %s LIKE ?" % _PHONE_DIGITS_SQL, ["%%%s%%" % digits]
+
 
 class CustomerRepository:
     def __init__(self):
@@ -17,16 +30,17 @@ class CustomerRepository:
             norm_s = normalize_arabic(search)
             p = f"%{norm_s}%"
             raw_p = f"%{search.strip()}%"
-            query += """ AND (
+            phone_clause, phone_params = _phone_clause(search)
+            query += f""" AND (
                 NORM_AR(name) LIKE ?
                 OR NORM_AR(phone) LIKE ?
                 OR NORM_AR(code) LIKE ?
                 OR NORM_AR(address) LIKE ?
                 OR name LIKE ?
                 OR phone LIKE ?
-                OR code LIKE ?
+                OR code LIKE ?{phone_clause}
             )"""
-            params.extend([p, p, p, p, raw_p, raw_p, raw_p])
+            params.extend([p, p, p, p, raw_p, raw_p, raw_p] + phone_params)
         query += " ORDER BY id DESC"
         with self.db.connection() as conn:
             cursor = conn.cursor()
@@ -340,7 +354,8 @@ class SupplierRepository:
             norm_s = normalize_arabic(search)
             p = f"%{norm_s}%"
             raw_p = f"%{search.strip()}%"
-            query += """ AND (
+            phone_clause, phone_params = _phone_clause(search)
+            query += f""" AND (
                 NORM_AR(name) LIKE ?
                 OR NORM_AR(phone) LIKE ?
                 OR NORM_AR(company) LIKE ?
@@ -349,9 +364,9 @@ class SupplierRepository:
                 OR name LIKE ?
                 OR phone LIKE ?
                 OR company LIKE ?
-                OR code LIKE ?
+                OR code LIKE ?{phone_clause}
             )"""
-            params.extend([p, p, p, p, p, raw_p, raw_p, raw_p, raw_p])
+            params.extend([p, p, p, p, p, raw_p, raw_p, raw_p, raw_p] + phone_params)
         query += " ORDER BY id DESC"
         with self.db.connection() as conn:
             cursor = conn.cursor()

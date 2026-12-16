@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
     QStackedWidget, QDialog, QGroupBox, QTextBrowser, QSplitter, QFileDialog,
     QApplication
 )
-from PySide6.QtCore import Qt, QDate, Signal, QTimer, QMarginsF
+from PySide6.QtCore import Qt, QDate, Signal, QTimer, QMarginsF, QEvent
 from PySide6.QtGui import QFont, QColor, QBrush, QTextDocument, QPageSize, QPageLayout
 from PySide6.QtPrintSupport import QPrinter, QPrintDialog, QPrintPreviewDialog
 from database.repositories.product_repo import ProductRepository
@@ -999,6 +999,19 @@ class SalesPOSView(QWidget):
         self.cmb_customer.setMinimumWidth(190)
         self.cmb_customer.currentIndexChanged.connect(lambda: self._update_remaining_label())
 
+        # Customer search: filters the customer list beside it while he types, so a
+        # long customer list is never scrolled. Matches name, phone and code and
+        # ignores hamzas, taa marbuta, tashkeel and the dashes in a phone number.
+        self.customers_cache = []
+        self.inp_customer_search = QLineEdit()
+        self.inp_customer_search.setPlaceholderText("🔍 بحث عن عميل")
+        self.inp_customer_search.setClearButtonEnabled(True)
+        self.inp_customer_search.setMinimumWidth(170)
+        self.inp_customer_search.setStyleSheet("background-color: #ffffff; font-weight: bold;")
+        self.inp_customer_search.setToolTip("اكتب اسم العميل أو رقم هاتفه لتصفية القائمة (سهم لأسفل ثم Enter للاختيار)")
+        self.inp_customer_search.textChanged.connect(self._filter_customers_by_search)
+        self.inp_customer_search.installEventFilter(self)
+
         self.btn_quick_customer = QPushButton("➕ عميل جديد")
         self.btn_quick_customer.setCursor(Qt.PointingHandCursor)
         self.btn_quick_customer.setFixedHeight(28)
@@ -1016,7 +1029,8 @@ class SalesPOSView(QWidget):
         self.inp_notes.setPlaceholderText("ملاحظات الفاتورة (اختياري)...")
 
         for field in (self.inp_inv_no, self.dt_inv_date, self.inp_inv_time,
-                      self.cmb_customer, self.cmb_payment_type, self.inp_notes):
+                      self.inp_customer_search, self.cmb_customer,
+                      self.cmb_payment_type, self.inp_notes):
             field.setFixedHeight(28)
 
         # Row 1: invoice number, date, time, payment method
@@ -1029,14 +1043,16 @@ class SalesPOSView(QWidget):
         hdr_row.addWidget(QLabel("طريقة الدفع:"), 0, 6)
         hdr_row.addWidget(self.cmb_payment_type, 0, 7)
 
-        # Row 2: customer (stretches), quick add, notes (stretches)
+        # Row 2: customer search (fixed), customer list, quick add, notes (stretches)
         hdr_row.addWidget(QLabel("العميل:"), 1, 0)
-        hdr_row.addWidget(self.cmb_customer, 1, 1, 1, 3)
+        hdr_row.addWidget(self.inp_customer_search, 1, 1)
+        hdr_row.addWidget(self.cmb_customer, 1, 2, 1, 2)
         hdr_row.addWidget(self.btn_quick_customer, 1, 4)
         hdr_row.addWidget(QLabel("ملاحظات:"), 1, 5)
         hdr_row.addWidget(self.inp_notes, 1, 6, 1, 2)
 
-        hdr_row.setColumnStretch(1, 3)
+        hdr_row.setColumnStretch(1, 1)
+        hdr_row.setColumnStretch(2, 3)
         hdr_row.setColumnStretch(3, 2)
         hdr_row.setColumnStretch(7, 2)
         pos_layout.addWidget(hdr_frame)
@@ -1409,12 +1425,30 @@ class SalesPOSView(QWidget):
         self.products_cache = sort_products_alphabetically(self.prod_repo.get_products(limit=1000))
         self._filter_products_by_search()
 
-        # Preserve selected customer if possible
+        # Reload the customer list, keeping whatever is typed in the search box
+        self.customers_cache = self.cust_repo.get_customers()
+        self._populate_customers()
+
+        self._refresh_history_table()
+
+    def _populate_customers(self):
+        """
+        Fills the customer list beside the search box: the whole list when the box is
+        empty, only the matching customers otherwise. The cash option always stays.
+        """
+        query = self.inp_customer_search.text().strip() if hasattr(self, "inp_customer_search") else ""
         prev_cust = self.cmb_customer.currentData()
         self.cmb_customer.blockSignals(True)
         self.cmb_customer.clear()
         self.cmb_customer.addItem("عميل نقدي مباشر", None)
-        for c in self.cust_repo.get_customers():
+        for c in self.customers_cache:
+            if query and not matches_arabic_query(
+                query,
+                c.get("name"),
+                c.get("phone"),
+                c.get("code"),
+            ):
+                continue
             bal = float(c.get("balance", 0.0) or 0.0)
             if bal > 0.001:
                 b_desc = f"مدين: {bal:,.2f}"
@@ -1428,8 +1462,28 @@ class SalesPOSView(QWidget):
             if c_idx >= 0:
                 self.cmb_customer.setCurrentIndex(c_idx)
         self.cmb_customer.blockSignals(False)
+        self._update_remaining_label()
 
-        self._refresh_history_table()
+    def _filter_customers_by_search(self):
+        self._populate_customers()
+
+    def eventFilter(self, obj, event):
+        """Type, arrow, enter: the customer search keeps the keyboard in charge."""
+        if obj is getattr(self, "inp_customer_search", None) and event.type() == QEvent.KeyPress:
+            key = event.key()
+            if key in (Qt.Key_Down, Qt.Key_Up):
+                if self.cmb_customer.count() > 1:
+                    step = 1 if key == Qt.Key_Down else -1
+                    index = self.cmb_customer.currentIndex() + step
+                    index = max(1, min(self.cmb_customer.count() - 1, index))
+                    self.cmb_customer.setCurrentIndex(index)
+                return True
+            if key in (Qt.Key_Return, Qt.Key_Enter):
+                if self.cmb_customer.currentIndex() < 1 and self.cmb_customer.count() > 1:
+                    self.cmb_customer.setCurrentIndex(1)
+                self.inp_product_search.setFocus()
+                return True
+        return super().eventFilter(obj, event)
 
     def _refresh_history_table(self):
         search_q = self.inp_history_search.text().strip() if hasattr(self, "inp_history_search") else ""
@@ -1514,6 +1568,7 @@ class SalesPOSView(QWidget):
     def _open_quick_customer_dialog(self):
         dlg = CustomerDialog(parent=self.window())
         if dlg.exec() == QDialog.Accepted:
+            self.inp_customer_search.clear()  # a new customer must show up in the list
             self.refresh_data()
             if dlg.saved_customer_id:
                 idx = self.cmb_customer.findData(dlg.saved_customer_id)
@@ -1889,11 +1944,20 @@ class SalesPOSView(QWidget):
             if print_after:
                 self.print_invoice_by_id(inv_id)
             else:
-                QMessageBox.information(
-                    self,
-                    "تم حفظ الفاتورة",
-                    f"تم إصدار فاتورة المبيعات رقم {inv_no} ({len(self.sales_repo.get_sale_by_id(inv_id).get('lines', []))} أصناف) وخصم الكميات من المخزون بنجاح!"
+                # Offer the thermal receipt right where the invoice is created,
+                # through the same ReceiptPrintService path as the history screen.
+                saved_lines = len(self.sales_repo.get_sale_by_id(inv_id).get("lines", []))
+                box = QMessageBox(self)
+                box.setWindowTitle("تم حفظ الفاتورة")
+                box.setText(
+                    f"تم إصدار فاتورة المبيعات رقم {inv_no} ({saved_lines} أصناف) "
+                    "وخصم الكميات من المخزون بنجاح!"
                 )
+                btn_receipt = box.addButton("🧾 إيصال حراري", QMessageBox.ActionRole)
+                box.addButton("تم", QMessageBox.AcceptRole)
+                box.exec()
+                if box.clickedButton() is btn_receipt:
+                    self.print_receipt_by_id(inv_id)
         except Exception as e:
             QMessageBox.critical(self, "خطأ في حفظ الفاتورة", str(e))
         finally:

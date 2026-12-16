@@ -141,6 +141,21 @@ class InvoiceViewerDialog(QDialog):
 
         f_lay.addStretch(1)
 
+        # The thermal receipt is offered on every sales invoice, whichever screen
+        # opened it (the POS history or a customer's invoice list), and it prints
+        # through the one ReceiptPrintService path the history screen already uses.
+        self.btn_receipt = None
+        if (not self.is_purchase) and (not is_statement) and bool(self.invoice_data.get("id")):
+            self.btn_receipt = QPushButton("🧾 إيصال حراري")
+            self.btn_receipt.setCursor(Qt.PointingHandCursor)
+            self.btn_receipt.setFixedHeight(34)
+            self.btn_receipt.setMinimumWidth(130)
+            self.btn_receipt.setStyleSheet(
+                "background-color: #0f766e; color: #ffffff; font-weight: bold; font-size: 9.5pt; padding: 0 14px; border-radius: 4px; border: none;"
+            )
+            self.btn_receipt.clicked.connect(self.open_receipt_preview)
+            f_lay.addWidget(self.btn_receipt)
+
         print_label = "🖨️ طباعة كشف الحساب (A4)" if is_statement else "🖨️ طباعة الفاتورة (A4)"
         self.btn_print = QPushButton(print_label)
         self.btn_print.setCursor(Qt.PointingHandCursor)
@@ -197,6 +212,15 @@ class InvoiceViewerDialog(QDialog):
         )
         printer.setPageLayout(layout)
         return printer
+
+    def open_receipt_preview(self):
+        """Thermal receipt (58 mm / 80 mm) preview and print for this invoice."""
+        try:
+            from ui.dialogs.receipt_preview_dialog import ReceiptPreviewDialog
+            dlg = ReceiptPreviewDialog(self.invoice_data, parent=self)
+            dlg.exec()
+        except Exception as e:
+            QMessageBox.critical(self, "خطأ", f"تعذر فتح معاينة الإيصال الحراري:\n{str(e)}")
 
     def print_invoice(self):
         try:
