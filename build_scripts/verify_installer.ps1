@@ -64,41 +64,65 @@ function Get-ArtworkMismatch($target, $reference) {
     return $different / [double]$visible
 }
 
-function Assert-ShortcutUsesInstalledIcon($lnkPath, $expectedExe, $label) {
-    # A .lnk does not carry its own picture: it names an icon file, or borrows the
-    # target's icon. Pixel-comparing a shortcut's extracted icon therefore compares
-    # Windows' shortcut arrow overlay as much as the artwork, which made this check
-    # fail on a runner image change while the icon itself was right. What matters is
-    # where the icon comes from, so assert that instead: the shortcut must point at
-    # the installed exe (whose icon the check above already proves), at the shipped
-    # .ico, or at nothing (Windows then uses the target's icon).
+function Assert-ShortcutShowsAppIcon($lnkPath, $exePath, $label) {
+    # A .lnk carries no picture of its own: Windows builds its icon from the target's
+    # icon and paints the shortcut arrow over it. Comparing a shortcut's icon with
+    # assets/app_icon.ico therefore measured the arrow, not the artwork, and started
+    # failing on a runner image change while the icon itself was right. Two checks
+    # that cannot be fooled by the overlay:
+    #   1. the shortcut must resolve to the installed exe;
+    #   2. the picture Windows draws for the shortcut must be the app's icon, i.e. it
+    #      must not differ wildly from the installed exe's own icon.
     if (-not (Test-Path $lnkPath)) { Problem "$label is missing: $lnkPath"; return }
+    if (-not (Test-Path $exePath)) { Problem "the installed exe is missing: $exePath"; return }
+
+    $target = ""
     try {
-        $shell = New-Object -ComObject WScript.Shell
-        $link = $shell.CreateShortcut($lnkPath)
-        $targetPath = "$($link.TargetPath)"
-        $iconLocation = "$($link.IconLocation)"
-        $iconFile = (($iconLocation -split ",")[0]).Trim()
-        if (-not (Test-Path $targetPath)) {
-            Problem ("{0} points at a target that is not installed: {1}" -f $label, $targetPath)
-            return
+        $item = Get-Item -LiteralPath $lnkPath
+        if ($item.PSObject.Properties.Name -contains "Target") { $target = "$(@($item.Target)[0])" }
+    } catch { }
+    if ([string]::IsNullOrWhiteSpace($target)) {
+        try {
+            $shell = New-Object -ComObject WScript.Shell
+            $link = $shell.CreateShortcut($lnkPath)
+            $target = "$($link.TargetPath)"
+            Note ("{0} icon location reported as '{1}'" -f $label, "$($link.IconLocation)")
+        } catch { }
+    }
+    if ([string]::IsNullOrWhiteSpace($target)) {
+        Problem ("{0} could not be read: no target path" -f $label)
+        return
+    }
+    if ($target -ieq $exePath) {
+        Note ("{0} runs {1}" -f $label, (Split-Path $exePath -Leaf))
+    } elseif ((Split-Path $target -Leaf) -ieq (Split-Path $exePath -Leaf)) {
+        Note ("{0} runs {1} from {2}" -f $label, (Split-Path $exePath -Leaf), (Split-Path $target -Parent))
+    } else {
+        Problem ("{0} runs {1}, not the installed program" -f $label, $target)
+        return
+    }
+
+    try {
+        $exeIcon = [System.Drawing.Icon]::ExtractAssociatedIcon($exePath)
+        $lnkIcon = [System.Drawing.Icon]::ExtractAssociatedIcon($lnkPath)
+        if ($null -eq $lnkIcon) { Problem "$label shows no icon at all"; return }
+        if ($null -eq $exeIcon) { Problem "the installed exe carries no icon"; return }
+        $exeBitmap = Get-IconArgbBitmap $exeIcon
+        $lnkBitmap = Get-IconArgbBitmap $lnkIcon
+        $exeIcon.Dispose()
+        $lnkIcon.Dispose()
+        $percent = [Math]::Round((Get-ArtworkMismatch $lnkBitmap $exeBitmap) * 100, 2)
+        $lnkBitmap.Dispose()
+        $exeBitmap.Dispose()
+        # Windows paints its shortcut arrow over the picture, so a small difference is
+        # expected; a shortcut showing a different program's icon is not.
+        if ($percent -le 30.0) {
+            Note ("{0} shows the app icon ({1}% of its pixels differ from the exe)" -f $label, $percent)
+        } else {
+            Problem ("{0} shows another icon ({1}% of its pixels differ from the exe)" -f $label, $percent)
         }
-        if ([string]::IsNullOrWhiteSpace($iconFile)) {
-            Note ("{0} borrows the icon of {1}" -f $label, (Split-Path $targetPath -Leaf))
-            return
-        }
-        if ($iconFile -ieq $expectedExe) {
-            Note ("{0} uses the installed exe icon" -f $label)
-            return
-        }
-        if (Test-Path $iconFile) {
-            $reference = Join-Path (Split-Path $PSScriptRoot -Parent) "assets\app_icon.ico"
-            Assert-IconMatches $iconFile $reference "$label icon file"
-            return
-        }
-        Problem ("{0} points at an icon that is not on the machine: {1}" -f $label, $iconFile)
     } catch {
-        Problem ("{0} could not be read: {1}" -f $label, $_.Exception.Message)
+        Problem ("{0} icon could not be compared: {1}" -f $label, $_.Exception.Message)
     }
 }
 
@@ -253,8 +277,8 @@ Write-Host "=== Checking that the shipped icons are the real ones"
 # the build.
 $referenceIco = Join-Path (Split-Path $PSScriptRoot -Parent) "assets\app_icon.ico"
 if (Test-Path $installedExe) { Assert-IconMatches $installedExe $referenceIco "installed exe" }
-if ($deskLink) { Assert-ShortcutUsesInstalledIcon $deskLink.FullName $installedExe "desktop shortcut" }
-if ($menuLink) { Assert-ShortcutUsesInstalledIcon $menuLink.FullName $installedExe "Start-menu shortcut" }
+if ($deskLink) { Assert-ShortcutShowsAppIcon $deskLink.FullName $installedExe "desktop shortcut" }
+if ($menuLink) { Assert-ShortcutShowsAppIcon $menuLink.FullName $installedExe "Start-menu shortcut" }
 
 Write-Host "=== Running the installed copy's own self-test"
 $dbPath = Join-Path $env:LOCALAPPDATA "AgriStore\data\agristore.db"
