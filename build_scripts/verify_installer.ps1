@@ -64,6 +64,44 @@ function Get-ArtworkMismatch($target, $reference) {
     return $different / [double]$visible
 }
 
+function Assert-ShortcutUsesInstalledIcon($lnkPath, $expectedExe, $label) {
+    # A .lnk does not carry its own picture: it names an icon file, or borrows the
+    # target's icon. Pixel-comparing a shortcut's extracted icon therefore compares
+    # Windows' shortcut arrow overlay as much as the artwork, which made this check
+    # fail on a runner image change while the icon itself was right. What matters is
+    # where the icon comes from, so assert that instead: the shortcut must point at
+    # the installed exe (whose icon the check above already proves), at the shipped
+    # .ico, or at nothing (Windows then uses the target's icon).
+    if (-not (Test-Path $lnkPath)) { Problem "$label is missing: $lnkPath"; return }
+    try {
+        $shell = New-Object -ComObject WScript.Shell
+        $link = $shell.CreateShortcut($lnkPath)
+        $targetPath = "$($link.TargetPath)"
+        $iconLocation = "$($link.IconLocation)"
+        $iconFile = (($iconLocation -split ",")[0]).Trim()
+        if (-not (Test-Path $targetPath)) {
+            Problem ("{0} points at a target that is not installed: {1}" -f $label, $targetPath)
+            return
+        }
+        if ([string]::IsNullOrWhiteSpace($iconFile)) {
+            Note ("{0} borrows the icon of {1}" -f $label, (Split-Path $targetPath -Leaf))
+            return
+        }
+        if ($iconFile -ieq $expectedExe) {
+            Note ("{0} uses the installed exe icon" -f $label)
+            return
+        }
+        if (Test-Path $iconFile) {
+            $reference = Join-Path (Split-Path $PSScriptRoot -Parent) "assets\app_icon.ico"
+            Assert-IconMatches $iconFile $reference "$label icon file"
+            return
+        }
+        Problem ("{0} points at an icon that is not on the machine: {1}" -f $label, $iconFile)
+    } catch {
+        Problem ("{0} could not be read: {1}" -f $label, $_.Exception.Message)
+    }
+}
+
 function Assert-IconMatches($iconSourcePath, $referenceIcoPath, $label) {
     # Reads the icon a customer would actually see for $iconSourcePath and compares it
     # to assets/app_icon.ico. The closest entry of the .ico is the baseline, so a build
@@ -215,8 +253,8 @@ Write-Host "=== Checking that the shipped icons are the real ones"
 # the build.
 $referenceIco = Join-Path (Split-Path $PSScriptRoot -Parent) "assets\app_icon.ico"
 if (Test-Path $installedExe) { Assert-IconMatches $installedExe $referenceIco "installed exe" }
-if ($deskLink) { Assert-IconMatches $deskLink.FullName $referenceIco "desktop shortcut" }
-if ($menuLink) { Assert-IconMatches $menuLink.FullName $referenceIco "Start-menu shortcut" }
+if ($deskLink) { Assert-ShortcutUsesInstalledIcon $deskLink.FullName $installedExe "desktop shortcut" }
+if ($menuLink) { Assert-ShortcutUsesInstalledIcon $menuLink.FullName $installedExe "Start-menu shortcut" }
 
 Write-Host "=== Running the installed copy's own self-test"
 $dbPath = Join-Path $env:LOCALAPPDATA "AgriStore\data\agristore.db"
