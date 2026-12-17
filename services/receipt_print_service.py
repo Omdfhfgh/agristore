@@ -13,7 +13,8 @@ Layout, top to bottom:
     items table with a real header row, numbers under their own columns
     - - - - -
     totals: الإجمالي، الخصم، صافي الفاتورة (bold)، إجمالي المرتجعات، خصم من رصيد العميل،
-            المدفوع، المتبقي / رصيد دائن للعميل
+            رصيد سابق، إجمالي المستحق (bold)، المدفوع، المتبقي / المتبقي على العميل /
+            رصيد دائن للعميل   (رصيد سابق وإجمالي المستحق يظهران فقط لو على العميل فلوس قديمة)
     - - - - -
     footer (centred) + the invoice number repeated in small type
 
@@ -54,6 +55,12 @@ from PySide6.QtGui import (
 
 from database.db_manager import DatabaseManager
 from utils.date_format import fmt_date
+from services.invoice_balance_service import (
+    GRAND_TOTAL_LABEL,
+    PREVIOUS_BALANCE_LABEL,
+    REMAINING_ON_CUSTOMER_LABEL,
+    totals_with_previous,
+)
 
 try:
     from PySide6.QtPrintSupport import QPrinter
@@ -477,20 +484,44 @@ class ReceiptPrintService:
             total_rows.append(
                 ["خصم من رصيد العميل", f"{fmt_money(totals['credit_applied'])} {self.CURRENCY}"]
             )
+        # The old money the customer still owes from before this invoice, folded into
+        # one final total. Same figures as the A4 invoice, from
+        # services/invoice_balance_service.py. Nothing prints when it is zero.
+        balance = totals_with_previous(inv)
+        bold_rows = [1 + (1 if totals["discount"] > 0.001 else 0)]
+        if balance["show"]:
+            total_rows.append(
+                [PREVIOUS_BALANCE_LABEL, f"{fmt_money(balance['previous'])} {self.CURRENCY}"]
+            )
+            bold_rows.append(len(total_rows) - 1)
+            total_rows.append(
+                [GRAND_TOTAL_LABEL, f"{fmt_money(balance['grand_total'])} {self.CURRENCY}"]
+            )
+            bold_rows.append(len(total_rows) - 1)
+
         total_rows.append(["المدفوع", f"{fmt_money(totals['paid'])} {self.CURRENCY}"])
-        if totals["remaining"] < -0.005:
+        if balance["show"]:
+            owed = balance["remaining_on_customer"]
+            if owed < -0.005:
+                total_rows.append(
+                    ["رصيد دائن للعميل", f"{fmt_money(abs(owed))} {self.CURRENCY}"]
+                )
+            else:
+                total_rows.append(
+                    [REMAINING_ON_CUSTOMER_LABEL, f"{fmt_money(max(0.0, owed))} {self.CURRENCY}"]
+                )
+        elif totals["remaining"] < -0.005:
             total_rows.append(
                 ["رصيد دائن للعميل", f"{fmt_money(abs(totals['remaining']))} {self.CURRENCY}"]
             )
         else:
             total_rows.append(["المتبقي", f"{fmt_money(max(0.0, totals['remaining']))} {self.CURRENCY}"])
 
-        net_index = 1 + (1 if totals["discount"] > 0.001 else 0)
         writer.table(
             total_rows,
             widths=[54, 46],
             aligns=[Qt.AlignRight, Qt.AlignLeft],
-            bold_rows=(net_index,),
+            bold_rows=tuple(bold_rows),
             size=base_pt - 0.4,
         )
         writer.rule(top=2.0, bottom=2.0)

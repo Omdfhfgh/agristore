@@ -139,6 +139,16 @@
                         <td>{{ returned_total_formatted }}</td>
                     </tr>
                     {% endif %}
+                    {% if has_previous_balance %}
+                    <tr class="row-previous">
+                        <th>{{ previous_balance_label }}</th>
+                        <td>{{ previous_balance_formatted }}</td>
+                    </tr>
+                    <tr class="row-grand-total">
+                        <th>{{ grand_total_label }}</th>
+                        <td>{{ grand_total_formatted }}</td>
+                    </tr>
+                    {% endif %}
                     <tr class="row-paid">
                         <th>المبلغ المدفوع</th>
                         <td>{{ paid_formatted }}</td>

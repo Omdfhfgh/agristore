@@ -12,6 +12,12 @@ from datetime import datetime
 from utils.date_format import fmt_date
 from database.db_manager import DatabaseManager
 from utils.icon_loader import format_number
+from services.invoice_balance_service import (
+    GRAND_TOTAL_LABEL,
+    PREVIOUS_BALANCE_LABEL,
+    REMAINING_ON_CUSTOMER_LABEL,
+    totals_with_previous,
+)
 
 try:
     if os.environ.get("QT_QPA_PLATFORM") == "offscreen":
@@ -232,14 +238,33 @@ class InvoiceRenderService:
         else:
             discount_formatted = f"{fmt_currency(discount)}"
 
+        # The old money the customer still owes from before this invoice. Same figures
+        # as the thermal receipt, from services/invoice_balance_service.py.
+        balance = totals_with_previous(inv)
+        has_previous_balance = balance["show"]
+        previous_balance_formatted = fmt_currency(balance["previous"])
+        grand_total_formatted = fmt_currency(balance["grand_total"])
+
         rem_raw = float(remaining)
         has_remaining = bool(abs(rem_raw) > 0.001)
-        if rem_raw > 0.001:
+        if has_previous_balance:
+            # With an old balance the last row is the customer's whole debt after this
+            # invoice, not just this invoice's own share of it.
+            owed = balance["remaining_on_customer"]
+            has_remaining = bool(abs(owed) > 0.001)
+            remaining_label = (
+                REMAINING_ON_CUSTOMER_LABEL if owed > 0.001 else "رصيد دائن للعميل"
+            )
+            remaining_formatted = fmt_currency(abs(owed))
+        elif rem_raw > 0.001:
             remaining_label = "المتبقي (آجل)"
+            remaining_formatted = fmt_currency(abs(rem_raw))
         elif rem_raw < -0.001:
             remaining_label = "المتبقي (رصيد للعميل)"
+            remaining_formatted = fmt_currency(abs(rem_raw))
         else:
             remaining_label = "المتبقي"
+            remaining_formatted = fmt_currency(abs(rem_raw))
 
         ret_tot = float(inv.get("returned_total") or 0.0)
         has_returns = bool(ret_tot > 0.001)
@@ -286,7 +311,12 @@ class InvoiceRenderService:
             "has_remaining": has_remaining,
             "remaining_raw": rem_raw,
             "remaining_label": remaining_label,
-            "remaining_formatted": fmt_currency(abs(rem_raw)),
+            "remaining_formatted": remaining_formatted,
+            "has_previous_balance": has_previous_balance,
+            "previous_balance_label": PREVIOUS_BALANCE_LABEL,
+            "previous_balance_formatted": previous_balance_formatted,
+            "grand_total_label": GRAND_TOTAL_LABEL,
+            "grand_total_formatted": grand_total_formatted,
             "has_returns": has_returns,
             "returned_total_raw": ret_tot,
             "returned_total_formatted": fmt_currency(ret_tot),

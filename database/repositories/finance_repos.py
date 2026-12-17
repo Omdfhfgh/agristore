@@ -237,6 +237,128 @@ class CustomerRepository:
                 results.append(d)
             return results
 
+    @staticmethod
+    def _customer_event_time(ev) -> str:
+        """
+        The clock time of a movement. Payments carry no time column of their own, so
+        their creation time is used; without it a payment would sort above the invoice
+        it settles on the same day and the running balance would be read in the wrong
+        order.
+        """
+        t = str(ev.get("time") or "").strip()
+        if t:
+            return t
+        created = str(ev.get("created_at") or "").strip()
+        parts = created.split()
+        return parts[1] if len(parts) > 1 else ""
+
+    @classmethod
+    def _customer_event_sort_key(cls, ev):
+        """Chronological order of a customer's account movements (one definition)."""
+        d = ev.get("date") or ""
+        t = cls._customer_event_time(ev)
+        c = ev.get("created_at") or ""
+        # The invoice comes before the payment made for it at the same moment.
+        type_prio = 0 if ev["type"] == "SALE" else (1 if ev["type"] == "PAYMENT" else 2)
+        return (d, t, type_prio, c, ev.get("id") or 0)
+
+    def _customer_events(self, cursor, customer_id: int) -> list[dict]:
+        """
+        Every movement on a customer's account: sales invoices (debit), payments and
+        sales returns (credit). The statement and the previous-balance line both read
+        the account through this method, so they can never count different events.
+        """
+        # 1. Sales Invoices
+        cursor.execute("""
+            SELECT 'SALE' as type, id, invoice_number as ref, date,
+                   COALESCE(invoice_time, '') as time,
+                   COALESCE(created_at, '') as created_at,
+                   total as debit, 0.0 as credit,
+                   notes
+            FROM sales_invoices
+            WHERE customer_id = ?
+        """, (customer_id,))
+        sales = [dict(r) for r in cursor.fetchall()]
+
+        # 2. Customer Payments
+        # A payment made at the till for an invoice carries the invoice's own business
+        # time, so it always sorts right after that invoice. Its created_at is the
+        # machine's clock (UTC in SQLite), which would otherwise place it above the
+        # invoice it settles and read the balance in the wrong order.
+        cursor.execute("""
+            SELECT 'PAYMENT' as type, p.id,
+                   COALESCE(p.invoice_id, '') as ref, p.date,
+                   COALESCE(s.invoice_time, '') as time,
+                   COALESCE(p.created_at, '') as created_at,
+                   0.0 as debit, p.amount as credit,
+                   p.notes
+            FROM customer_payments p
+            LEFT JOIN sales_invoices s ON s.id = p.invoice_id
+            WHERE p.customer_id = ?
+        """, (customer_id,))
+        payments = [dict(r) for r in cursor.fetchall()]
+
+        # 3. Sales Returns
+        cursor.execute("""
+            SELECT 'RETURN' as type, id,
+                   return_number as ref, return_date as date,
+                   COALESCE(return_time, '') as time,
+                   COALESCE(created_at, '') as created_at,
+                   0.0 as debit, total_refund as credit,
+                   COALESCE(notes, reason, '') as notes
+            FROM sales_returns
+            WHERE customer_id = ?
+        """, (customer_id,))
+        returns = [dict(r) for r in cursor.fetchall()]
+
+        events = sales + payments + returns
+        events.sort(key=self._customer_event_sort_key)
+        return events
+
+    def get_balance_before_invoice(self, customer_id: int, invoice_id: int) -> float:
+        """
+        What the customer owed the shop immediately before this sales invoice was
+        written: the running balance on the statement at the row just above it.
+
+        Stable over time. Paying the invoice afterwards does not change it, so a
+        reprint of an old invoice shows the same previous balance it showed on the
+        day it was issued.
+        """
+        if not customer_id or not invoice_id:
+            return 0.0
+        with self.db.connection() as conn:
+            cursor = conn.cursor()
+            events = self._customer_events(cursor, customer_id)
+            if not events:
+                return 0.0
+
+            # The opening balance (رصيد افتتاحي) is not a ledger row; it exists only
+            # inside customers.balance. Deriving it here keeps it counted.
+            cursor.execute("SELECT balance FROM customers WHERE id = ?", (customer_id,))
+            row = cursor.fetchone()
+            if row is None:
+                return 0.0
+            current_balance = float(row["balance"] or 0.0)
+
+            def effect(ev) -> float:
+                return float(ev["debit"] or 0.0) - float(ev["credit"] or 0.0)
+
+            opening = current_balance - sum(effect(ev) for ev in events)
+
+            target_key = None
+            for ev in events:
+                if ev["type"] == "SALE" and ev.get("id") == invoice_id:
+                    target_key = self._customer_event_sort_key(ev)
+                    break
+            if target_key is None:
+                return 0.0
+
+            before = opening
+            for ev in events:
+                if self._customer_event_sort_key(ev) < target_key:
+                    before += effect(ev)
+            return round(before, 2)
+
     def get_customer_ledger(self, customer_id: int, start_date: str = None, end_date: str = None) -> list[dict]:
         """
         Requirement Phase 4:
@@ -245,55 +367,7 @@ class CustomerRepository:
         """
         with self.db.connection() as conn:
             cursor = conn.cursor()
-
-            # 1. Sales Invoices
-            cursor.execute("""
-                SELECT 'SALE' as type, id, invoice_number as ref, date,
-                       COALESCE(invoice_time, '') as time,
-                       COALESCE(created_at, '') as created_at,
-                       total as debit, 0.0 as credit,
-                       notes
-                FROM sales_invoices
-                WHERE customer_id = ?
-            """, (customer_id,))
-            sales = [dict(r) for r in cursor.fetchall()]
-
-            # 2. Customer Payments
-            cursor.execute("""
-                SELECT 'PAYMENT' as type, id,
-                       COALESCE(invoice_id, '') as ref, date,
-                       '' as time,
-                       COALESCE(created_at, '') as created_at,
-                       0.0 as debit, amount as credit,
-                       notes
-                FROM customer_payments
-                WHERE customer_id = ?
-            """, (customer_id,))
-            payments = [dict(r) for r in cursor.fetchall()]
-
-            # 3. Sales Returns
-            cursor.execute("""
-                SELECT 'RETURN' as type, id,
-                       return_number as ref, return_date as date,
-                       COALESCE(return_time, '') as time,
-                       COALESCE(created_at, '') as created_at,
-                       0.0 as debit, total_refund as credit,
-                       COALESCE(notes, reason, '') as notes
-                FROM sales_returns
-                WHERE customer_id = ?
-            """, (customer_id,))
-            returns = [dict(r) for r in cursor.fetchall()]
-
-            events = sales + payments + returns
-
-            def sort_key(ev):
-                d = ev.get("date") or ""
-                t = ev.get("time") or ""
-                c = ev.get("created_at") or ""
-                type_prio = 0 if ev["type"] == "SALE" else (1 if ev["type"] == "PAYMENT" else 2)
-                return (d, t, c, type_prio, ev.get("id") or 0)
-
-            events.sort(key=sort_key)
+            events = self._customer_events(cursor, customer_id)
 
             running_balance = 0.0
             ledger = []

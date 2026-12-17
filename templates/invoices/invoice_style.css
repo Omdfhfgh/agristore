@@ -290,6 +290,18 @@ body {
     background-color: #cff4fc !important; /* أزرق فاتح */
 }
 
+/* رصيد سابق + إجمالي المستحق: الفلوس القديمة على العميل */
+.row-previous th, .row-previous td {
+    background-color: #fff8e1 !important; /* أصفر فاتح */
+    color: #8a5a00;
+}
+
+.row-grand-total th, .row-grand-total td {
+    background-color: #fff3cd !important; /* أصفر */
+    font-weight: bold;
+    border-top: 2px solid #d9a406 !important;
+}
+
 /* قسم التوقيع و QR */
 .signatures-section {
     display: flex;

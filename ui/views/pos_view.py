@@ -564,14 +564,27 @@ class SalesInvoiceViewDialog(QDialog):
         self.lbl_paid = QLabel()
         self.lbl_remaining = QLabel()
         self.lbl_returns = QLabel()
+        # The old money the customer still owes from before this invoice
+        self.lbl_previous_balance = QLabel()
+        self.lbl_grand_total = QLabel()
+        self.lbl_previous_balance.setStyleSheet(
+            "font-weight: bold; color: #8a5a00; border: none;"
+        )
+        self.lbl_grand_total.setStyleSheet(
+            "font-weight: bold; color: #8a5a00; border: none;"
+        )
 
         for w in (self.lbl_subtotal, self.lbl_discount, self.lbl_total, self.lbl_paid, self.lbl_remaining, self.lbl_returns):
             w.setStyleSheet("font-weight: bold; color: #0f172a; border: none;")
             w.setWordWrap(True)
             w.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        for w in (self.lbl_previous_balance, self.lbl_grand_total):
+            w.setWordWrap(True)
+            w.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
 
         for idx, widget in enumerate((self.lbl_subtotal, self.lbl_discount, self.lbl_total,
-                                      self.lbl_paid, self.lbl_remaining, self.lbl_returns)):
+                                      self.lbl_paid, self.lbl_remaining, self.lbl_returns,
+                                      self.lbl_previous_balance, self.lbl_grand_total)):
             t_lay.addWidget(widget, idx // 3, idx % 3)
         for col in range(3):
             t_lay.setColumnStretch(col, 1)
@@ -682,10 +695,25 @@ class SalesInvoiceViewDialog(QDialog):
             f"المدفوع: {paid:,.2f} ج.م (منها {float(inv.get('credit_applied') or 0.0):,.2f} من رصيد العميل)"
             if float(inv.get("credit_applied") or 0.0) > 0.001 else f"المدفوع: {paid:,.2f} ج.م"
         )
-        if remaining < -0.005:
-            self.lbl_remaining.setText(f"رصيد للعميل: {abs(remaining):,.2f} ج.م")
+        # Same figures as the printed A4 invoice and the thermal receipt
+        from services.invoice_balance_service import totals_with_previous
+
+        balance = totals_with_previous(inv)
+        if balance["show"]:
+            self.lbl_previous_balance.setText(f"رصيد سابق: {balance['previous']:,.2f} ج.م")
+            self.lbl_grand_total.setText(f"إجمالي المستحق: {balance['grand_total']:,.2f} ج.م")
+            owed = balance["remaining_on_customer"]
+            if owed < -0.005:
+                self.lbl_remaining.setText(f"رصيد للعميل: {abs(owed):,.2f} ج.م")
+            else:
+                self.lbl_remaining.setText(f"المتبقي على العميل: {max(0.0, owed):,.2f} ج.م")
         else:
-            self.lbl_remaining.setText(f"المتبقي: {max(0.0, remaining):,.2f} ج.م")
+            self.lbl_previous_balance.setText("")
+            self.lbl_grand_total.setText("")
+            if remaining < -0.005:
+                self.lbl_remaining.setText(f"رصيد للعميل: {abs(remaining):,.2f} ج.م")
+            else:
+                self.lbl_remaining.setText(f"المتبقي: {max(0.0, remaining):,.2f} ج.م")
         ret_tot = float(inv.get("returned_total") or 0.0)
         self.lbl_returns.setText(f"إجمالي المرتجعات: {ret_tot:,.2f} ج.م" if ret_tot > 0 else "")
 
