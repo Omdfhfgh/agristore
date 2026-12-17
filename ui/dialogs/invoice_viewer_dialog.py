@@ -145,7 +145,7 @@ class InvoiceViewerDialog(QDialog):
         # opened it (the POS history or a customer's invoice list), and it prints
         # through the one ReceiptPrintService path the history screen already uses.
         self.btn_receipt = None
-        if (not self.is_purchase) and (not is_statement) and bool(self.invoice_data.get("id")):
+        if (not is_statement) and bool(self.invoice_data.get("id")):
             self.btn_receipt = QPushButton("🧾 إيصال حراري")
             self.btn_receipt.setCursor(Qt.PointingHandCursor)
             self.btn_receipt.setFixedHeight(34)

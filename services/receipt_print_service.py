@@ -341,11 +341,16 @@ class ReceiptPrintService:
         """(name, qty_after_returns, unit_price, line_total) for one invoice line."""
         name = line.get("product_name") or line.get("name") or "-"
         qty = float(line.get("display_quantity", line.get("quantity") or 0.0) or 0.0)
-        price = float(line.get("unit_price") or 0.0)
-        line_total = float(
-            line.get("display_total_price", line.get("total_price") or (qty * price)) or 0.0
-        )
-        return name, qty, price, line_total
+        price = line.get("unit_price")
+        if price is None:
+            price = line.get("unit_cost")
+        price = float(price or 0.0)
+        line_total = line.get("display_total_price", line.get("total_price"))
+        if line_total is None:
+            line_total = line.get("total_cost")
+        if line_total is None:
+            line_total = qty * price
+        return name, qty, price, float(line_total or 0.0)
 
     # ------------------------------------------------------------------ #
     # Document
@@ -378,7 +383,18 @@ class ReceiptPrintService:
         inv_date = fmt_date(inv.get("date"))
         inv_time = self._twelve_hour(self._invoice_time(inv))
         cashier = str(inv.get("sales_rep") or "").strip()
-        customer = inv.get("display_customer_name") or inv.get("customer_name") or "عميل نقدي"
+        # A purchase invoice prints the same receipt with the supplier as the party.
+        is_purchase = bool(inv.get("supplier_id") or inv.get("supplier_name")) and not (
+            inv.get("customer_name") or inv.get("display_customer_name")
+        )
+        if is_purchase:
+            party_label = "المورد"
+            party_name = inv.get("supplier_name") or "مورد"
+        else:
+            party_label = "العميل"
+            party_name = (
+                inv.get("display_customer_name") or inv.get("customer_name") or "عميل نقدي"
+            )
         totals = self._totals(inv)
         lines = inv.get("lines") or []
 
@@ -403,7 +419,7 @@ class ReceiptPrintService:
             invoice_rows.append(["الوقت", rtl_safe(inv_time)])
         if cashier:
             invoice_rows.append(["الكاشير", rtl_safe(cashier)])
-        invoice_rows.append(["العميل", rtl_safe(customer)])
+        invoice_rows.append([party_label, rtl_safe(party_name)])
         writer.table(
             invoice_rows,
             widths=[42, 58],
